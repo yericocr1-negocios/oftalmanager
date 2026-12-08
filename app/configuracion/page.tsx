@@ -1,7 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
-import { supabase, getEmpresaId, getRol } from '../../lib/supabase'
+import { supabase, getEmpresaId } from '../../lib/supabase'
 
 const rolesDisponibles = ['admin', 'doctor', 'vendedor', 'recepcion']
 
@@ -47,8 +47,13 @@ export default function Configuracion() {
   const [mostrarNuevoDoctor, setMostrarNuevoDoctor] = useState(false)
   const [nuevoDoctor, setNuevoDoctor] = useState({ nombres: '', apellidos: '', especialidad: '', telefono: '', email: '' })
 
-  // Usuarios
+  // Equipo
   const [usuarios, setUsuarios] = useState<any[]>([])
+  const [mostrarNuevoMiembro, setMostrarNuevoMiembro] = useState(false)
+  const [nuevoMiembro, setNuevoMiembro] = useState({ email: '', password: '', nombres: '', apellidos: '', rol: 'vendedor', telefono: '', dni: '', sede_id: '' })
+  const [resultadoMiembro, setResultadoMiembro] = useState<any>(null)
+  const [editandoMiembro, setEditandoMiembro] = useState<string|null>(null)
+  const [datosMiembro, setDatosMiembro] = useState<any>({})
 
   // Permisos
   const [permisosPorRol, setPermisosPorRol] = useState<Record<string, string[]>>(permisosDefault)
@@ -131,6 +136,37 @@ export default function Configuracion() {
     setUsuarios(usuarios.map(u => u.user_id === userId ? { ...u, rol: nuevoRol } : u))
   }
 
+  const toggleActivoMiembro = async (userId: string, activo: boolean) => {
+    await supabase.from('usuarios_empresas').update({ activo: !activo }).eq('user_id', userId).eq('empresa_id', empresaId)
+    setUsuarios(usuarios.map(u => u.user_id === userId ? { ...u, activo: !activo } : u))
+  }
+
+  const iniciarEditarMiembro = (u: any) => {
+    setEditandoMiembro(u.user_id)
+    setDatosMiembro({ nombres: u.nombres || '', apellidos: u.apellidos || '', telefono: u.telefono || '', dni: u.dni || '', sede_id: u.sede_id || '' })
+  }
+
+  const guardarPerfilMiembro = async (userId: string) => {
+    const { error } = await supabase.from('usuarios_empresas')
+      .update({ nombres: datosMiembro.nombres, apellidos: datosMiembro.apellidos, telefono: datosMiembro.telefono, dni: datosMiembro.dni, sede_id: datosMiembro.sede_id || null })
+      .eq('user_id', userId).eq('empresa_id', empresaId)
+    if (error) { alert('Error: ' + error.message); return }
+    setEditandoMiembro(null)
+    iniciar()
+  }
+
+  const generarSQLMiembro = () => {
+    if (!nuevoMiembro.email || !nuevoMiembro.nombres) { alert('Email y nombres son obligatorios'); return }
+    setResultadoMiembro({ ...nuevoMiembro })
+    setNuevoMiembro({ email: '', password: '', nombres: '', apellidos: '', rol: 'vendedor', telefono: '', dni: '', sede_id: '' })
+  }
+
+  const copiarSQLMiembro = (r: any) => {
+    const sql = `-- 1. Ir a Supabase → Authentication → Users → Add user\n-- Email: ${r.email}\n-- Password: ${r.password || 'DEFINE_UNA_CONTRASENA'}\n\n-- 2. Ejecutar en SQL Editor:\nINSERT INTO usuarios_empresas (user_id, empresa_id, rol, nombres, apellidos, telefono, dni, sede_id, activo)\nSELECT id, '${empresaId}', '${r.rol}', '${r.nombres}', '${r.apellidos || ''}', '${r.telefono || ''}', '${r.dni || ''}', ${r.sede_id ? `'${r.sede_id}'` : 'NULL'}, true\nFROM auth.users WHERE email = '${r.email}'\nON CONFLICT DO NOTHING;`
+    navigator.clipboard.writeText(sql)
+    alert('SQL copiado al portapapeles')
+  }
+
   const togglePermiso = (rol: string, modulo: string) => {
     const actual = permisosPorRol[rol] || []
     const nuevo = actual.includes(modulo) ? actual.filter(m => m !== modulo) : [...actual, modulo]
@@ -161,20 +197,21 @@ export default function Configuracion() {
             <button onClick={() => setMenuAbierto(!menuAbierto)} className="md:hidden text-gray-400 hover:text-white text-xl">☰</button>
             <div>
               <h2 className="text-lg font-semibold">Configuración</h2>
-              <p className="text-sm text-gray-400">Empresa, sedes, doctores, usuarios y permisos</p>
+              <p className="text-sm text-gray-400">Empresa, sedes, doctores, equipo y permisos</p>
             </div>
           </div>
           <div>
             {tab === 'doctores' && <button onClick={() => setMostrarNuevoDoctor(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">+ Doctor</button>}
             {tab === 'sedes' && <button onClick={() => setMostrarNuevaSede(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">+ Sede</button>}
+            {tab === 'equipo' && <button onClick={() => { setMostrarNuevoMiembro(true); setResultadoMiembro(null) }} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">+ Miembro</button>}
           </div>
         </div>
 
         <div className="p-4 md:p-6">
           <div className="flex gap-2 mb-6 overflow-x-auto pb-1 flex-wrap">
-            {['empresa','sedes','doctores','usuarios','permisos'].map(t => (
+            {['empresa','sedes','doctores','equipo','permisos'].map(t => (
               <button key={t} onClick={() => setTab(t)} className={'px-4 py-2 rounded-lg text-sm transition-all capitalize whitespace-nowrap ' + (tab === t ? 'bg-blue-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800')}>
-                {t === 'empresa' ? '🏢 Empresa' : t === 'sedes' ? '📍 Sedes' : t === 'doctores' ? '👨‍⚕️ Doctores' : t === 'usuarios' ? '👥 Usuarios' : '🔐 Permisos'}
+                {t === 'empresa' ? '🏢 Empresa' : t === 'sedes' ? '📍 Sedes' : t === 'doctores' ? '👨‍⚕️ Doctores' : t === 'equipo' ? '👥 Equipo' : '🔐 Permisos'}
               </button>
             ))}
           </div>
@@ -329,45 +366,82 @@ export default function Configuracion() {
             </div>
           )}
 
-          {/* ── USUARIOS ── */}
-          {tab === 'usuarios' && (
+          {/* ── EQUIPO ── */}
+          {tab === 'equipo' && (
             <div className="space-y-4">
               <div className="bg-yellow-900 border border-yellow-700 rounded-xl p-4">
-                <p className="text-yellow-400 text-sm font-medium mb-1">📋 Para agregar nuevos usuarios</p>
-                <p className="text-yellow-300 text-xs">Ve a <strong>oftalmanager.com/admin</strong> → click en "+ Usuario" en tu empresa → copia el SQL → ejecútalo en Supabase SQL Editor.</p>
+                <p className="text-yellow-400 text-sm font-medium mb-1">📋 Para agregar nuevos miembros</p>
+                <p className="text-yellow-300 text-xs">Click en "+ Miembro" → llena los datos → copia el SQL → ve a Supabase Authentication → crea el usuario → ejecuta el SQL en SQL Editor.</p>
               </div>
               <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
                 <div className="px-6 py-4 border-b border-gray-800">
-                  <h3 className="font-medium">Usuarios del sistema</h3>
-                  <p className="text-xs text-gray-400 mt-1">{usuarios.length} usuario(s)</p>
+                  <h3 className="font-medium">Equipo de trabajo</h3>
+                  <p className="text-xs text-gray-400 mt-1">{usuarios.length} miembro(s) registrado(s)</p>
                 </div>
                 {usuarios.length === 0 ? (
-                  <div className="text-center text-gray-400 py-12">No hay usuarios</div>
+                  <div className="text-center text-gray-400 py-12">
+                    <p className="text-4xl mb-4">👥</p>
+                    <p className="text-sm">No hay usuarios registrados</p>
+                  </div>
                 ) : (
                   <div className="divide-y divide-gray-800">
                     {usuarios.map(u => (
-                      <div key={u.user_id} className="p-4 md:px-6 flex justify-between items-center">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center text-sm font-bold">
-                            {u.rol === 'admin' ? '👑' : u.rol === 'doctor' ? '👨‍⚕️' : u.rol === 'vendedor' ? '💼' : '📋'}
+                      <div key={u.user_id} className="p-4 md:px-6">
+                        {editandoMiembro === u.user_id ? (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-3">
+                              <input type="text" value={datosMiembro.nombres} onChange={e => setDatosMiembro({...datosMiembro, nombres: e.target.value})} placeholder="Nombres" className={inputClass} />
+                              <input type="text" value={datosMiembro.apellidos} onChange={e => setDatosMiembro({...datosMiembro, apellidos: e.target.value})} placeholder="Apellidos" className={inputClass} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <input type="text" value={datosMiembro.telefono} onChange={e => setDatosMiembro({...datosMiembro, telefono: e.target.value})} placeholder="Teléfono" className={inputClass} />
+                              <input type="text" value={datosMiembro.dni} onChange={e => setDatosMiembro({...datosMiembro, dni: e.target.value})} placeholder="DNI" className={inputClass} />
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <select value={datosMiembro.sede_id} onChange={e => setDatosMiembro({...datosMiembro, sede_id: e.target.value})} className={inputClass}>
+                                <option value="">Sin sede</option>
+                                {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                              </select>
+                              <div className="flex gap-2">
+                                <button onClick={() => guardarPerfilMiembro(u.user_id)} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-xs">Guardar</button>
+                                <button onClick={() => setEditandoMiembro(null)} className="flex-1 bg-gray-700 hover:bg-gray-600 text-white py-2 rounded-lg text-xs">Cancelar</button>
+                              </div>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-sm font-medium">{u.auth_user?.email || u.user_id}</p>
-                            <p className="text-xs text-gray-400 capitalize">{u.rol}</p>
+                        ) : (
+                          <div className="flex justify-between items-start gap-3">
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-full bg-blue-600 flex items-center justify-center text-sm font-bold flex-shrink-0">
+                                {u.nombres ? u.nombres[0].toUpperCase() : (u.rol === 'admin' ? '👑' : u.rol === 'doctor' ? '👨‍⚕️' : u.rol === 'vendedor' ? '💼' : '📋')}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium truncate">
+                                  {(u.nombres || u.apellidos) ? `${u.nombres || ''} ${u.apellidos || ''}`.trim() : (u.auth_user?.email || u.user_id)}
+                                </p>
+                                <p className="text-xs text-gray-400 truncate">
+                                  {u.auth_user?.email || ''}{u.telefono ? ` • ${u.telefono}` : ''}{u.dni ? ` • DNI: ${u.dni}` : ''}
+                                </p>
+                                <p className="text-xs text-gray-500">{sedes.find(s => s.id === u.sede_id)?.nombre || 'Sin sede asignada'}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 flex-shrink-0">
+                              <select
+                                value={u.rol}
+                                onChange={e => cambiarRolUsuario(u.user_id, e.target.value)}
+                                className="bg-gray-800 border border-gray-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
+                              >
+                                {rolesDisponibles.map(r => <option key={r} value={r}>{r}</option>)}
+                              </select>
+                              <button
+                                onClick={() => toggleActivoMiembro(u.user_id, u.activo)}
+                                className={'text-xs px-2 py-1 rounded-full ' + (u.activo ? 'bg-green-900 text-green-400 hover:bg-green-800' : 'bg-gray-800 text-gray-400 hover:bg-gray-700')}
+                              >
+                                {u.activo ? 'Activo' : 'Inactivo'}
+                              </button>
+                              <button onClick={() => iniciarEditarMiembro(u)} className="text-blue-400 hover:text-blue-300 text-xs">Editar</button>
+                            </div>
                           </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <select
-                            value={u.rol}
-                            onChange={e => cambiarRolUsuario(u.user_id, e.target.value)}
-                            className="bg-gray-800 border border-gray-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
-                          >
-                            {rolesDisponibles.map(r => <option key={r} value={r}>{r}</option>)}
-                          </select>
-                          <span className={'text-xs px-2 py-1 rounded-full ' + (u.activo ? 'bg-green-900 text-green-400' : 'bg-gray-800 text-gray-400')}>
-                            {u.activo ? 'Activo' : 'Inactivo'}
-                          </span>
-                        </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -519,6 +593,91 @@ export default function Configuracion() {
               <button onClick={() => setMostrarNuevaSede(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
               <button onClick={guardarSede} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-medium">Guardar</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal nuevo miembro */}
+      {mostrarNuevoMiembro && (
+        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-lg max-h-screen overflow-y-auto">
+            <div className="flex justify-between items-center mb-6">
+              <h3 className="text-lg font-semibold">Nuevo miembro del equipo</h3>
+              <button onClick={() => { setMostrarNuevoMiembro(false); setResultadoMiembro(null) }} className="text-gray-400 hover:text-white text-xl">X</button>
+            </div>
+
+            {resultadoMiembro ? (
+              <div className="space-y-4">
+                <div className="bg-green-900 border border-green-700 rounded-xl p-4">
+                  <p className="text-green-400 font-semibold mb-2">✅ Datos listos</p>
+                  <p className="text-sm text-green-300">{resultadoMiembro.nombres} {resultadoMiembro.apellidos} — {resultadoMiembro.rol}</p>
+                </div>
+                <div className="bg-blue-900 border border-blue-700 rounded-xl p-4">
+                  <p className="text-blue-400 font-semibold mb-2">📋 Pasos siguientes:</p>
+                  <p className="text-blue-300 text-xs">1. Ve a Supabase → Authentication → Users → Add user</p>
+                  <p className="text-blue-300 text-xs">2. Email: <span className="font-bold">{resultadoMiembro.email}</span></p>
+                  <p className="text-blue-300 text-xs">3. Password: <span className="font-bold">{resultadoMiembro.password || 'el que definas'}</span></p>
+                  <p className="text-blue-300 text-xs mt-2">4. Copia y ejecuta el SQL de abajo en SQL Editor</p>
+                </div>
+                <div className="bg-gray-800 rounded-xl p-4 overflow-x-auto">
+                  <p className="text-xs font-mono text-gray-300 whitespace-pre-wrap">{`INSERT INTO usuarios_empresas (user_id, empresa_id, rol, nombres, apellidos, telefono, dni, sede_id, activo)\nSELECT id, '${empresaId}', '${resultadoMiembro.rol}', '${resultadoMiembro.nombres}', '${resultadoMiembro.apellidos || ''}', '${resultadoMiembro.telefono || ''}', '${resultadoMiembro.dni || ''}', ${resultadoMiembro.sede_id ? `'${resultadoMiembro.sede_id}'` : 'NULL'}, true\nFROM auth.users WHERE email = '${resultadoMiembro.email}'\nON CONFLICT DO NOTHING;`}</p>
+                </div>
+                <button onClick={() => copiarSQLMiembro(resultadoMiembro)} className="w-full bg-gray-700 hover:bg-gray-600 text-white py-2 rounded-lg text-sm">📋 Copiar SQL</button>
+                <button onClick={() => { setResultadoMiembro(null); setMostrarNuevoMiembro(false); iniciar() }} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm">Cerrar</button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Nombres *</label>
+                    <input type="text" value={nuevoMiembro.nombres} onChange={e => setNuevoMiembro({...nuevoMiembro, nombres: e.target.value})} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Apellidos</label>
+                    <input type="text" value={nuevoMiembro.apellidos} onChange={e => setNuevoMiembro({...nuevoMiembro, apellidos: e.target.value})} className={inputClass} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Email *</label>
+                    <input type="email" value={nuevoMiembro.email} onChange={e => setNuevoMiembro({...nuevoMiembro, email: e.target.value})} autoCapitalize="none" autoCorrect="off" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Password</label>
+                    <input type="text" value={nuevoMiembro.password} onChange={e => setNuevoMiembro({...nuevoMiembro, password: e.target.value})} className={inputClass} />
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Rol</label>
+                    <select value={nuevoMiembro.rol} onChange={e => setNuevoMiembro({...nuevoMiembro, rol: e.target.value})} className={inputClass}>
+                      {rolesDisponibles.map(r => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Sede</label>
+                    <select value={nuevoMiembro.sede_id} onChange={e => setNuevoMiembro({...nuevoMiembro, sede_id: e.target.value})} className={inputClass}>
+                      <option value="">Sin sede</option>
+                      {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Teléfono</label>
+                    <input type="text" value={nuevoMiembro.telefono} onChange={e => setNuevoMiembro({...nuevoMiembro, telefono: e.target.value})} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">DNI</label>
+                    <input type="text" value={nuevoMiembro.dni} onChange={e => setNuevoMiembro({...nuevoMiembro, dni: e.target.value})} className={inputClass} />
+                  </div>
+                </div>
+                <div className="flex gap-3 mt-6">
+                  <button onClick={() => setMostrarNuevoMiembro(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
+                  <button onClick={generarSQLMiembro} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-medium">Generar SQL</button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

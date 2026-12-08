@@ -1,9 +1,7 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase, isPlatformAdmin } from '../../lib/supabase'
 import Sidebar from '../../components/Sidebar'
-
-const ADMIN_EMAIL = 'corporacion.vortex1@gmail.com'
 
 export default function Admin() {
   const [menuAbierto, setMenuAbierto] = useState(false)
@@ -18,8 +16,8 @@ export default function Admin() {
   useEffect(() => { verificarAdmin() }, [])
 
   const verificarAdmin = async () => {
-    const { data: { user } } = await supabase.auth.getUser()
-    if (user?.email === ADMIN_EMAIL) {
+    const admin = await isPlatformAdmin()
+    if (admin) {
       setEsAdmin(true)
       cargarClientes()
     } else {
