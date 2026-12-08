@@ -32,6 +32,8 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
   const [empresaId, setEmpresaId] = useState<string|null>(null)
   const [sedeId, setSedeId] = useState<string|null>(null)
   const [historiaId, setHistoriaId] = useState<string|null>(null)
+  const [historiasLista, setHistoriasLista] = useState<any[]>([])
+  const [historiaViendoDetalle, setHistoriaViendoDetalle] = useState<any>(null)
   const [mostrarAgregarCompra, setMostrarAgregarCompra] = useState(false)
   const [guardandoCompra, setGuardandoCompra] = useState(false)
   const [nuevaCompra, setNuevaCompra] = useState({ concepto: '', monto: 0, metodo: 'efectivo' })
@@ -82,7 +84,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     cargarVentasDiarias(id)
     cargarVentasEsp(id, eid)
     cargarCitas(id)
-    cargarHistoria(id)
+    cargarHistorias(id)
     cargarDoctores(eid)
     cargarCuotasPaciente(id, eid)
     cargarEnvios(id)
@@ -103,29 +105,38 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     setCargando(false)
   }
 
-  const cargarHistoria = async (id: string) => {
-    const { data } = await supabase.from('historias_clinicas').select('*').eq('paciente_id', id).order('created_at', { ascending: false }).limit(1).single()
-    if (data) {
-      setHistoriaId(data.id)
-      setDoctor(data.doctor || '')
-      setFecha(data.fecha || '')
-      setTipoPrescripcion(data.tipo_prescripcion || '')
-      setRazonConsulta(data.razon_consulta || '')
-      setSintomatologia(data.sintomatologia || '')
-      setDiagnostico(data.diagnostico || '')
-      setTratamiento(data.tratamiento || '')
-      setHistoriaOcular(data.historia_ocular || '')
-      setHistorialFamiliar(data.historial_familiar || '')
-      setComentarios(data.comentarios || '')
-      setAntecedentes(data.antecedentes || [])
-      setOtroAntecedente(data.otro_antecedente || '')
-      setAdicionMedia(data.adicion_media || '')
-      setLejosOD(data.lejos_od || {...campoVacio})
-      setLejosOI(data.lejos_oi || {...campoVacio})
-      setCercaOD(data.cerca_od || {...campoVacio})
-      setCercaOI(data.cerca_oi || {...campoVacio})
-      setInterOD(data.inter_od || {...campoVacio})
-      setInterOI(data.inter_oi || {...campoVacio})
+  const cargarHistorias = async (id: string) => {
+    const { data, error } = await supabase
+      .from('historias_clinicas')
+      .select('*')
+      .eq('paciente_id', id)
+      .order('created_at', { ascending: false })
+    if (error) console.error('Error cargando historias:', error.message)
+    const lista = data || []
+    setHistoriasLista(lista)
+    // Pre-llena el formulario con la historia más reciente como referencia
+    if (lista.length > 0) {
+      const h = lista[0]
+      setHistoriaId(h.id)
+      setDoctor(h.doctor || '')
+      setFecha(h.fecha || '')
+      setTipoPrescripcion(h.tipo_prescripcion || '')
+      setRazonConsulta(h.razon_consulta || '')
+      setSintomatologia(h.sintomatologia || '')
+      setDiagnostico(h.diagnostico || '')
+      setTratamiento(h.tratamiento || '')
+      setHistoriaOcular(h.historia_ocular || '')
+      setHistorialFamiliar(h.historial_familiar || '')
+      setComentarios(h.comentarios || '')
+      setAntecedentes(h.antecedentes || [])
+      setOtroAntecedente(h.otro_antecedente || '')
+      setAdicionMedia(h.adicion_media || '')
+      setLejosOD(h.lejos_od || {...campoVacio})
+      setLejosOI(h.lejos_oi || {...campoVacio})
+      setCercaOD(h.cerca_od || {...campoVacio})
+      setCercaOI(h.cerca_oi || {...campoVacio})
+      setInterOD(h.inter_od || {...campoVacio})
+      setInterOI(h.inter_oi || {...campoVacio})
     }
   }
 
@@ -171,6 +182,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
 
   const guardarHistoria = async () => {
     const id = window.location.pathname.split('/').pop()
+    if (!empresaId) { alert('Error: no se encontró la empresa. Vuelve a iniciar sesión.'); return }
     setGuardando(true)
     const payload = {
       paciente_id: id, empresa_id: empresaId,
@@ -183,20 +195,14 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
       lejos_od: lejosOD, lejos_oi: lejosOI,
       cerca_od: cercaOD, cerca_oi: cercaOI,
       inter_od: interOD, inter_oi: interOI,
-      updated_at: new Date().toISOString(),
     }
-    let error: any
-    if (historiaId) {
-      const { error: e } = await supabase.from('historias_clinicas').update(payload).eq('id', historiaId)
-      error = e
-    } else {
-      const { data, error: e } = await supabase.from('historias_clinicas').insert([payload]).select().single()
-      if (data) setHistoriaId(data.id)
-      error = e
-    }
+    // Siempre crea una nueva historia (no sobrescribe)
+    const { data, error } = await supabase.from('historias_clinicas').insert([payload]).select().single()
     setGuardando(false)
-    if (error) { alert('Error: ' + error.message); return }
-    alert('Historia clinica guardada correctamente')
+    if (error) { alert('Error al guardar historia: ' + error.message); return }
+    if (data) setHistoriaId(data.id)
+    alert('Historia clínica guardada correctamente')
+    cargarHistorias(id!)
   }
 
   const guardarCompra = async () => {
@@ -225,7 +231,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     }])
 
     await supabase.from('caja').insert([{
-      sede_id: sedeId, tipo: 'ingreso',
+      empresa_id: empresaId, sede_id: sedeId, tipo: 'ingreso',
       concepto: nuevaCompra.concepto,
       monto: nuevaCompra.monto,
       metodo_pago: nuevaCompra.metodo,
@@ -450,8 +456,47 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
               </div>
 
               <button onClick={guardarHistoria} disabled={guardando} className={'w-full py-3 rounded-lg font-medium text-white ' + (guardando ? 'bg-gray-600' : 'bg-blue-600 hover:bg-blue-700')}>
-                {guardando ? 'Guardando...' : historiaId ? 'Actualizar historia clinica' : 'Guardar historia clinica'}
+                {guardando ? 'Guardando...' : 'Guardar como nueva historia clínica'}
               </button>
+
+              {/* Lista de historias guardadas */}
+              {historiasLista.length > 0 && (
+                <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
+                  <div className="px-6 py-4 border-b border-gray-800">
+                    <h3 className="font-semibold">Historias guardadas <span className="text-gray-400 font-normal">({historiasLista.length})</span></h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b border-gray-800">
+                          <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Fecha</th>
+                          <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Doctor</th>
+                          <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Resumen</th>
+                          <th className="px-6 py-3"></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {historiasLista.map((h) => (
+                          <tr key={h.id} className="border-b border-gray-800 hover:bg-gray-800">
+                            <td className="px-6 py-3 text-sm text-gray-300 whitespace-nowrap">
+                              {h.fecha || new Date(h.created_at).toLocaleDateString('es-PE')}
+                            </td>
+                            <td className="px-6 py-3 text-sm text-gray-300 whitespace-nowrap">{h.doctor || '-'}</td>
+                            <td className="px-6 py-3 text-sm text-gray-400 max-w-xs truncate">
+                              {h.razon_consulta || h.diagnostico || h.comentarios || '-'}
+                            </td>
+                            <td className="px-6 py-3 text-right">
+                              <button onClick={() => setHistoriaViendoDetalle(h)} className="text-xs bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded-lg whitespace-nowrap">
+                                Ver más
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -730,6 +775,71 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
           )}
         </div>
       </div>
+
+      {historiaViendoDetalle && (
+        <div className="fixed inset-0 bg-black bg-opacity-80 flex items-start justify-center z-50 p-4 overflow-auto">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-3xl my-8">
+            <div className="flex justify-between items-center mb-6">
+              <div>
+                <h3 className="text-lg font-semibold">Historia Clínica</h3>
+                <p className="text-sm text-gray-400">
+                  {historiaViendoDetalle.fecha || new Date(historiaViendoDetalle.created_at).toLocaleDateString('es-PE')}
+                  {historiaViendoDetalle.doctor ? ` — ${historiaViendoDetalle.doctor}` : ''}
+                </p>
+              </div>
+              <button onClick={() => setHistoriaViendoDetalle(null)} className="text-gray-400 hover:text-white text-2xl leading-none">✕</button>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {[
+                { label: 'Tipo prescripción', val: historiaViendoDetalle.tipo_prescripcion },
+                { label: 'Razón de consulta', val: historiaViendoDetalle.razon_consulta },
+                { label: 'Sintomatología', val: historiaViendoDetalle.sintomatologia },
+                { label: 'Diagnóstico', val: historiaViendoDetalle.diagnostico },
+                { label: 'Tratamiento', val: historiaViendoDetalle.tratamiento },
+                { label: 'Historia ocular', val: historiaViendoDetalle.historia_ocular },
+                { label: 'Historial familiar', val: historiaViendoDetalle.historial_familiar },
+                { label: 'Comentarios', val: historiaViendoDetalle.comentarios },
+                { label: 'Adición media', val: historiaViendoDetalle.adicion_media },
+                { label: 'Antecedentes', val: Array.isArray(historiaViendoDetalle.antecedentes) ? historiaViendoDetalle.antecedentes.join(', ') : historiaViendoDetalle.antecedentes },
+              ].filter(f => f.val).map(f => (
+                <div key={f.label} className="bg-gray-800 rounded-lg p-3">
+                  <p className="text-xs text-gray-400 mb-1">{f.label}</p>
+                  <p className="text-sm text-white">{f.val}</p>
+                </div>
+              ))}
+            </div>
+            {/* Tabla de visión */}
+            {(['lejos_od','lejos_oi','cerca_od','cerca_oi','inter_od','inter_oi'] as const).some(k => {
+              const v = historiaViendoDetalle[k]
+              return v && typeof v === 'object' && Object.values(v).some(x => x)
+            }) && (
+              <div className="mt-4">
+                <p className="text-xs text-gray-400 mb-2 uppercase font-medium">Graduación</p>
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                  {[
+                    { label: 'Lejos OD', data: historiaViendoDetalle.lejos_od },
+                    { label: 'Lejos OI', data: historiaViendoDetalle.lejos_oi },
+                    { label: 'Cerca OD', data: historiaViendoDetalle.cerca_od },
+                    { label: 'Cerca OI', data: historiaViendoDetalle.cerca_oi },
+                    { label: 'Intermedia OD', data: historiaViendoDetalle.inter_od },
+                    { label: 'Intermedia OI', data: historiaViendoDetalle.inter_oi },
+                  ].filter(o => o.data && Object.values(o.data).some(v => v)).map(ojo => (
+                    <div key={ojo.label} className="bg-gray-800 rounded-lg p-3">
+                      <p className="text-xs text-gray-400 mb-2 font-medium">{ojo.label}</p>
+                      {Object.entries(ojo.data || {}).map(([k, v]) => v ? (
+                        <p key={k} className="text-xs text-white">{k}: {String(v)}</p>
+                      ) : null)}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            <button onClick={() => setHistoriaViendoDetalle(null)} className="mt-6 w-full bg-gray-700 hover:bg-gray-600 text-white py-2 rounded-lg text-sm">
+              Cerrar
+            </button>
+          </div>
+        </div>
+      )}
 
       {mostrarAgregarCompra && (
         <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">

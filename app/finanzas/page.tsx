@@ -65,7 +65,7 @@ export default function Finanzas() {
   const cargarDatos = async (eid: string|null, sid: string|null) => {
     setCargando(true)
     const cajaQuery = supabase.from('caja').select('*').order('fecha', { ascending: false }).limit(200)
-    if (sid) cajaQuery.eq('sede_id', sid)
+    if (eid) cajaQuery.eq('empresa_id', eid)
     const { data: cajaDatos } = await cajaQuery
     setMovimientos(cajaDatos || [])
 
@@ -130,7 +130,7 @@ export default function Finanzas() {
       : nuevoMov.cliente
 
     const { data: cajaNueva, error } = await supabase.from('caja').insert([{
-      sede_id: sedeId, tipo: nuevoMov.tipo,
+      empresa_id: empresaId, sede_id: sedeId, tipo: nuevoMov.tipo,
       concepto: nuevoMov.concepto,
       monto: nuevoMov.monto, metodo_pago: nuevoMov.metodo,
       cliente_nombre: nombreCliente,
