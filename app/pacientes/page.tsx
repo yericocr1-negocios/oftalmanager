@@ -17,7 +17,7 @@ export default function Pacientes() {
   const [menuAbierto, setMenuAbierto] = useState(false)
   const [empresaId, setEmpresaId] = useState(null)
   const [nuevo, setNuevo] = useState({
-    nombres: '', apellidos: '', dni: '', telefono: '', email: '', ciudad: '', direccion: '', encargado: '', status: 'verde'
+    nombres: '', apellidos: '', dni: '', ruc: '', nombre_optica: '', telefono: '', email: '', ciudad: '', direccion: '', encargado: '', status: 'verde'
   })
 
   useEffect(() => { iniciar() }, [])
@@ -44,7 +44,7 @@ export default function Pacientes() {
     else {
       alert('Cliente guardado')
       setMostrar(false)
-      setNuevo({ nombres: '', apellidos: '', dni: '', telefono: '', email: '', ciudad: '', direccion: '', encargado: '', status: 'verde' })
+      setNuevo({ nombres: '', apellidos: '', dni: '', ruc: '', nombre_optica: '', telefono: '', email: '', ciudad: '', direccion: '', encargado: '', status: 'verde' })
       cargarPacientes(empresaId)
     }
   }
@@ -198,7 +198,7 @@ export default function Pacientes() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs text-gray-400 mb-1 block">DNI / RUC</label>
+                  <label className="text-xs text-gray-400 mb-1 block">DNI</label>
                   <input type="text" value={nuevo.dni} onChange={(e) => setNuevo({...nuevo, dni: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
                 <div>
@@ -216,13 +216,23 @@ export default function Pacientes() {
                   <input type="text" value={nuevo.ciudad} onChange={(e) => setNuevo({...nuevo, ciudad: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">RUC (mayoristas)</label>
+                  <input type="text" value={nuevo.ruc} onChange={(e) => setNuevo({...nuevo, ruc: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Nombre de óptica</label>
+                  <input type="text" value={nuevo.nombre_optica} onChange={(e) => setNuevo({...nuevo, nombre_optica: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+              </div>
               <div>
                 <label className="text-xs text-gray-400 mb-1 block">Direccion</label>
                 <input type="text" value={nuevo.direccion} onChange={(e) => setNuevo({...nuevo, direccion: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Encargado</label>
+                  <label className="text-xs text-gray-400 mb-1 block">Persona a cargo</label>
                   <input type="text" value={nuevo.encargado} onChange={(e) => setNuevo({...nuevo, encargado: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
                 <div>

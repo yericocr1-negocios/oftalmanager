@@ -2,9 +2,8 @@
 import { useState, useEffect } from 'react'
 import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
 import Sidebar from '../../components/Sidebar'
-
-const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
-const getMesActual = () => meses[new Date().getMonth()]
+import EscanerCodigo from '../../components/EscanerCodigo'
+import { buscarPorCodigo } from '../../lib/productos'
 
 export default function VentasDiarias() {
   const [empresaId, setEmpresaId] = useState<string|null>(null)
@@ -19,24 +18,13 @@ export default function VentasDiarias() {
   const [metodoPago, setMetodoPago] = useState('efectivo')
   const [busqueda, setBusqueda] = useState('')
   const [categoriaFiltro, setCategoriaFiltro] = useState('todos')
-  const [mostrarEspecializada, setMostrarEspecializada] = useState(false)
   const [mostrarNuevoProducto, setMostrarNuevoProducto] = useState(false)
   const [cuotas, setCuotas] = useState(false)
   const [numeroCuotas, setNumeroCuotas] = useState(2)
   const [guardando, setGuardando] = useState(false)
-  const [guardandoEsp, setGuardandoEsp] = useState(false)
   const [menuAbierto, setMenuAbierto] = useState(false)
   const [mostrarCarrito, setMostrarCarrito] = useState(false)
-  const [clienteEsp, setClienteEsp] = useState<any>(null)
-  const [busquedaClienteEsp, setBusquedaClienteEsp] = useState('')
-  const [mostrarClientesEsp, setMostrarClientesEsp] = useState(false)
   const [nuevoProducto, setNuevoProducto] = useState({ nombre: '', precio: 0, categoria: '' })
-  const [ventaEsp, setVentaEsp] = useState({
-    mes: getMesActual(), cliente: '', ruc_dni: '', ciudad: '', vendedor: '',
-    monto: 0, cantidad: 1, facturado_por: '', fecha_venta: '',
-    guia_factura: '', comentarios: '', tipo_pago: 'directo',
-    num_cuotas: 0, fechas_pago: '', status: 'verde'
-  })
 
   useEffect(() => { iniciar() }, [])
 
@@ -92,25 +80,29 @@ export default function VentasDiarias() {
     (c.dni || '').includes(busquedaCliente)
   )
 
-  const clientesEspFiltrados = clientes.filter(c =>
-    (c.nombres + ' ' + c.apellidos).toLowerCase().includes(busquedaClienteEsp.toLowerCase()) ||
-    (c.dni || '').includes(busquedaClienteEsp)
-  )
-
   const productosFiltrados = productos.filter(p => {
-    const coincideBusqueda = (p.nombre || '').toLowerCase().includes(busqueda.toLowerCase())
+    const b = busqueda.toLowerCase()
+    const coincideBusqueda = (p.nombre || '').toLowerCase().includes(b) || (p.codigo || '').toLowerCase().includes(b)
     const coincideCategoria = categoriaFiltro === 'todos' || p.categoria === categoriaFiltro
     return coincideBusqueda && coincideCategoria
   })
 
   const agregarAlCarrito = (producto: any) => {
-    const existente = carrito.find(item => item.id === producto.id)
-    if (existente) {
-      setCarrito(carrito.map(item => item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item))
-    } else {
-      setCarrito([...carrito, { ...producto, cantidad: 1 }])
-    }
+    setCarrito(prev => prev.some(item => item.id === producto.id)
+      ? prev.map(item => item.id === producto.id ? { ...item, cantidad: item.cantidad + 1 } : item)
+      : [...prev, { ...producto, cantidad: 1 }])
     setMostrarCarrito(true)
+  }
+
+  const agregarPorCodigo = (codigo: string) => {
+    const p = buscarPorCodigo(productos, codigo)
+    if (!p) return false
+    agregarAlCarrito(p)
+    return true
+  }
+
+  const cambiarCantidad = (id: string, delta: number) => {
+    setCarrito(prev => prev.map(item => item.id === id ? { ...item, cantidad: Math.max(1, item.cantidad + delta) } : item))
   }
 
   const quitarDelCarrito = (id: string) => setCarrito(carrito.filter(item => item.id !== id))
@@ -132,6 +124,11 @@ export default function VentasDiarias() {
     if (carrito.length === 0) return alert('Agrega productos al carrito')
     if (!clienteSeleccionado && !busquedaCliente) return alert('Ingresa o selecciona un cliente')
     if (!empresaId || !sedeId) return alert('Error: no se encontro la empresa')
+    const sinStock = carrito.filter(item => item.cantidad > Number(item.stock || 0))
+    if (sinStock.length > 0) {
+      const lista = sinStock.map(i => `• ${i.nombre}: vendes ${i.cantidad}, hay ${i.stock || 0}`).join('\n')
+      if (!confirm('Stock insuficiente:\n' + lista + '\n\n¿Vender de todas formas? El stock quedará en negativo.')) return
+    }
     setGuardando(true)
 
     const nombreCliente = clienteSeleccionado
@@ -149,22 +146,34 @@ export default function VentasDiarias() {
 
     if (error) { alert('Error: ' + error.message); setGuardando(false); return }
 
+    const errores: string[] = []
+
+    const { error: detError } = await supabase.from('ventas_detalle').insert(carrito.map(item => ({
+      venta_id: ventaData.id, producto_id: item.id, cantidad: item.cantidad,
+      precio_unitario: item.precio, subtotal: item.precio * item.cantidad,
+      nombre_producto: item.nombre,
+    })))
+    if (detError) errores.push('Detalle de productos: ' + detError.message)
+
+    // Descontar stock (función atómica en la base)
+    const nuevosStocks: Record<string, number> = {}
     for (const item of carrito) {
-      await supabase.from('ventas_detalle').insert([{
-        venta_id: ventaData.id, cantidad: item.cantidad,
-        precio_unitario: item.precio, subtotal: item.precio * item.cantidad,
-        nombre_producto: item.nombre,
-      }])
+      const { data: nuevo, error: stockError } = await supabase.rpc('ajustar_stock', { p_producto_id: item.id, p_delta: -item.cantidad })
+      if (stockError) errores.push(`Stock de ${item.nombre}: ${stockError.message}`)
+      else nuevosStocks[item.id] = Number(nuevo)
     }
+    setProductos(prev => prev.map(p => p.id in nuevosStocks ? { ...p, stock: nuevosStocks[p.id] } : p))
 
     // Registrar en caja
-    const { data: cajaData } = await supabase.from('caja').insert([{
+    const { data: cajaData, error: cajaError } = await supabase.from('caja').insert([{
+      empresa_id: empresaId, paciente_id: clienteSeleccionado ? clienteSeleccionado.id : null,
       sede_id: sedeId, tipo: 'ingreso',
       concepto: 'Venta - ' + carrito.map((i: any) => i.nombre).join(', '),
       monto: total, metodo_pago: metodoPago,
       venta_id: ventaData.id, cliente_nombre: nombreCliente,
       fecha: new Date().toISOString(),
     }]).select().single()
+    if (cajaError) errores.push('Caja: ' + cajaError.message)
 
     // Registrar en contabilidad ventas automáticamente
     await supabase.from('contabilidad_ventas').insert([{
@@ -183,72 +192,25 @@ export default function VentasDiarias() {
     if (cuotas && numeroCuotas > 1) {
       const fechas = generarFechasCuotas(numeroCuotas)
       const montoCuota = Math.round(total / numeroCuotas)
-      for (let i = 0; i < numeroCuotas; i++) {
-        await supabase.from('cuotas_pago').insert([{
-          venta_id: ventaData.id, empresa_id: empresaId,
-          cliente_nombre: nombreCliente, numero_cuota: i + 1,
-          monto: montoCuota, fecha_vencimiento: fechas[i], estado: 'pendiente',
-        }])
-      }
+      const { error: cuotasError } = await supabase.from('cuotas_pago').insert(fechas.map((f, i) => ({
+        venta_id: ventaData.id, empresa_id: empresaId,
+        paciente_id: clienteSeleccionado ? clienteSeleccionado.id : null,
+        cliente_nombre: nombreCliente, numero_cuota: i + 1,
+        monto: montoCuota, fecha_vencimiento: f, estado: 'pendiente',
+      })))
+      if (cuotasError) errores.push('Cuotas: ' + cuotasError.message)
     }
 
     setGuardando(false)
-    alert('Venta registrada correctamente')
+    if (errores.length > 0) {
+      alert('La venta se registró, pero hubo errores:\n' + errores.join('\n'))
+    } else {
+      alert('Venta registrada correctamente')
+    }
     setCarrito([])
     setClienteSeleccionado(null)
     setBusquedaCliente('')
     setMostrarCarrito(false)
-  }
-
-  const registrarVentaEspecializada = async () => {
-    if (!ventaEsp.cliente && !clienteEsp) return alert('Ingresa el nombre del cliente')
-    if (!ventaEsp.monto) return alert('Ingresa el monto')
-    if (!empresaId || !sedeId) return alert('Error: no se encontro la empresa')
-    setGuardandoEsp(true)
-
-    const nombreCliente = clienteEsp ? clienteEsp.nombres + ' ' + clienteEsp.apellidos : ventaEsp.cliente
-    const rucDni = clienteEsp ? (clienteEsp.dni || ventaEsp.ruc_dni) : ventaEsp.ruc_dni
-    const ciudad = clienteEsp ? (clienteEsp.ciudad || ventaEsp.ciudad) : ventaEsp.ciudad
-
-    await supabase.from('ventas_especializadas').insert([{
-      empresa_id: empresaId, sede_id: sedeId,
-      paciente_id: clienteEsp ? clienteEsp.id : null,
-      mes: ventaEsp.mes, cliente: nombreCliente, ruc_dni: rucDni,
-      ciudad, vendedor: ventaEsp.vendedor, monto: ventaEsp.monto,
-      cantidad: ventaEsp.cantidad, facturado_por: ventaEsp.facturado_por,
-      fecha_venta: ventaEsp.fecha_venta || new Date().toISOString().split('T')[0],
-      guia_factura: ventaEsp.guia_factura, comentarios: ventaEsp.comentarios,
-      tipo_pago: ventaEsp.tipo_pago, num_cuotas: ventaEsp.num_cuotas,
-      fechas_pago: ventaEsp.fechas_pago, status: ventaEsp.status,
-    }])
-
-    // Registrar en caja
-    const { data: cajaEspData } = await supabase.from('caja').insert([{
-      sede_id: sedeId, tipo: 'ingreso',
-      concepto: 'Venta especializada - ' + nombreCliente,
-      monto: ventaEsp.monto, metodo_pago: 'efectivo',
-      cliente_nombre: nombreCliente, fecha: new Date().toISOString(),
-    }]).select().single()
-
-    // Registrar en contabilidad ventas automáticamente
-    await supabase.from('contabilidad_ventas').insert([{
-      empresa_id: empresaId,
-      fecha: ventaEsp.fecha_venta || new Date().toISOString().split('T')[0],
-      cliente: nombreCliente,
-      guia_factura: ventaEsp.guia_factura || '',
-      monto_venta: ventaEsp.monto,
-      impuesto: Math.round(ventaEsp.monto * 0.18 * 100) / 100,
-      comentarios: 'Venta especializada',
-      origen: 'venta_especializada',
-      caja_id: cajaEspData?.id || null
-    }])
-
-    setGuardandoEsp(false)
-    alert('Venta especializada registrada')
-    setMostrarEspecializada(false)
-    setVentaEsp({ mes: getMesActual(), cliente: '', ruc_dni: '', ciudad: '', vendedor: '', monto: 0, cantidad: 1, facturado_por: '', fecha_venta: '', guia_factura: '', comentarios: '', tipo_pago: 'directo', num_cuotas: 0, fechas_pago: '', status: 'verde' })
-    setClienteEsp(null)
-    setBusquedaClienteEsp('')
   }
 
   const categoriasUnicas = ['todos', ...categorias]
@@ -267,7 +229,7 @@ export default function VentasDiarias() {
           </div>
           <div className="flex gap-2">
             <button onClick={() => setMostrarNuevoProducto(true)} className="bg-gray-700 hover:bg-gray-600 text-white px-3 py-2 rounded-lg text-xs hidden md:block">+ Producto</button>
-            <button onClick={() => setMostrarEspecializada(true)} className="bg-purple-600 hover:bg-purple-700 text-white px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm">+ Venta especializada</button>
+            <a href="/venta-especializada" className="bg-purple-600 hover:bg-purple-700 text-white px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm">+ Venta especializada</a>
             {carrito.length > 0 && (
               <button onClick={() => setMostrarCarrito(true)} className="md:hidden bg-green-600 text-white px-3 py-2 rounded-lg text-xs font-bold">
                 🛒 {carrito.length} — S/ {total}
@@ -278,8 +240,11 @@ export default function VentasDiarias() {
 
         <div className="flex-1 flex overflow-hidden">
           <div className="flex-1 overflow-auto p-3 md:p-6">
+            <div className="mb-3">
+              <EscanerCodigo onCodigo={agregarPorCodigo} />
+            </div>
             <div className="flex gap-2 mb-3">
-              <input type="text" placeholder="Buscar producto..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-blue-500" />
+              <input type="text" placeholder="Buscar producto por nombre..." value={busqueda} onChange={(e) => setBusqueda(e.target.value)} className="flex-1 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-blue-500" />
             </div>
             <div className="flex gap-2 mb-4 overflow-x-auto pb-1">
               {categoriasUnicas.map((cat) => (
@@ -309,7 +274,8 @@ export default function VentasDiarias() {
                             <p className="text-xs md:text-sm font-medium leading-tight flex-1">{producto.nombre}</p>
                             <button onClick={() => eliminarProducto(producto.id)} className="text-gray-600 hover:text-red-400 text-xs ml-1 flex-shrink-0">✕</button>
                           </div>
-                          <p className="text-blue-400 font-bold text-sm mb-2">S/ {producto.precio}</p>
+                          <p className="text-blue-400 font-bold text-sm">S/ {producto.precio}</p>
+                          <p className="text-[11px] text-gray-500 mb-2">{producto.codigo || ''} · <span className={(producto.stock || 0) <= 0 ? 'text-red-400' : ''}>Stock {producto.stock || 0}</span></p>
                           <button onClick={() => agregarAlCarrito(producto)} className="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs py-1 rounded-lg">+ Agregar</button>
                         </div>
                       ))}
@@ -329,7 +295,8 @@ export default function VentasDiarias() {
                         <p className="text-xs md:text-sm font-medium leading-tight flex-1">{producto.nombre}</p>
                         <button onClick={() => eliminarProducto(producto.id)} className="text-gray-600 hover:text-red-400 text-xs ml-1">✕</button>
                       </div>
-                      <p className="text-blue-400 font-bold text-sm mb-2">S/ {producto.precio}</p>
+                      <p className="text-blue-400 font-bold text-sm">S/ {producto.precio}</p>
+                          <p className="text-[11px] text-gray-500 mb-2">{producto.codigo || ''} · <span className={(producto.stock || 0) <= 0 ? 'text-red-400' : ''}>Stock {producto.stock || 0}</span></p>
                       <button onClick={() => agregarAlCarrito(producto)} className="w-full bg-blue-600 hover:bg-blue-700 text-white text-xs py-1 rounded-lg">+ Agregar</button>
                     </div>
                   ))}
@@ -371,7 +338,11 @@ export default function VentasDiarias() {
                     <div key={item.id} className="flex items-center justify-between bg-gray-800 rounded-lg p-3">
                       <div className="flex-1">
                         <p className="text-sm font-medium">{item.nombre}</p>
-                        <p className="text-xs text-gray-400">S/ {item.precio} x {item.cantidad}</p>
+                        <div className="flex items-center gap-2 mt-1">
+                          <button onClick={() => cambiarCantidad(item.id, -1)} className="w-6 h-6 rounded bg-gray-700 text-xs">−</button>
+                          <span className="text-xs text-gray-300">{item.cantidad} × S/ {item.precio}</span>
+                          <button onClick={() => cambiarCantidad(item.id, 1)} className="w-6 h-6 rounded bg-gray-700 text-xs">+</button>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-blue-400 text-sm font-bold">S/ {item.precio * item.cantidad}</span>
@@ -466,7 +437,11 @@ export default function VentasDiarias() {
                 <div key={item.id} className="flex items-center justify-between bg-gray-800 rounded-lg p-3">
                   <div className="flex-1">
                     <p className="text-sm font-medium">{item.nombre}</p>
-                    <p className="text-xs text-gray-400">S/ {item.precio} x {item.cantidad}</p>
+                    <div className="flex items-center gap-2 mt-1">
+                          <button onClick={() => cambiarCantidad(item.id, -1)} className="w-6 h-6 rounded bg-gray-700 text-xs">−</button>
+                          <span className="text-xs text-gray-300">{item.cantidad} × S/ {item.precio}</span>
+                          <button onClick={() => cambiarCantidad(item.id, 1)} className="w-6 h-6 rounded bg-gray-700 text-xs">+</button>
+                        </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-blue-400 font-bold text-sm">S/ {item.precio * item.cantidad}</span>
@@ -498,130 +473,6 @@ export default function VentasDiarias() {
         </div>
       )}
 
-      {mostrarEspecializada && (
-        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
-          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-2xl max-h-screen overflow-y-auto">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold">Venta especializada</h3>
-              <button onClick={() => setMostrarEspecializada(false)} className="text-gray-400 hover:text-white text-xl">X</button>
-            </div>
-            <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Mes</label>
-                  <select value={ventaEsp.mes} onChange={(e) => setVentaEsp({...ventaEsp, mes: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
-                    {meses.map(m => <option key={m} value={m}>{m}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Cliente</label>
-                  <div className="relative">
-                    <input type="text" placeholder="Buscar cliente registrado..." value={clienteEsp ? clienteEsp.nombres + ' ' + clienteEsp.apellidos : busquedaClienteEsp} onChange={(e) => { setBusquedaClienteEsp(e.target.value); setClienteEsp(null); setMostrarClientesEsp(true); setVentaEsp({...ventaEsp, cliente: e.target.value}) }} onFocus={() => setMostrarClientesEsp(true)} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                    {mostrarClientesEsp && busquedaClienteEsp && (
-                      <div className="absolute top-full left-0 right-0 bg-gray-800 border border-gray-700 rounded-lg mt-1 z-20 max-h-36 overflow-auto">
-                        {clientesEspFiltrados.slice(0, 5).map((c: any) => (
-                          <button key={c.id} onClick={() => { setClienteEsp(c); setBusquedaClienteEsp(''); setMostrarClientesEsp(false); setVentaEsp({...ventaEsp, cliente: c.nombres + ' ' + c.apellidos, ruc_dni: c.dni || '', ciudad: c.ciudad || ''}) }} className="w-full text-left px-3 py-2 hover:bg-gray-700 text-xs">
-                            <p>{c.nombres} {c.apellidos}</p>
-                            <p className="text-gray-400">{c.dni || '-'} — {c.ciudad || '-'}</p>
-                          </button>
-                        ))}
-                        <button onClick={() => setMostrarClientesEsp(false)} className="w-full text-left px-3 py-2 hover:bg-gray-700 text-xs text-blue-400 border-t border-gray-700">
-                          + Usar "{busquedaClienteEsp}" sin registrar
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {clienteEsp && (
-                    <div className="mt-1 bg-blue-900 rounded px-2 py-1 flex justify-between items-center">
-                      <p className="text-xs text-blue-300">{clienteEsp.nombres} {clienteEsp.apellidos}</p>
-                      <button onClick={() => setClienteEsp(null)} className="text-blue-400 text-xs">X</button>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">RUC / DNI</label>
-                  <input type="text" value={ventaEsp.ruc_dni} onChange={(e) => setVentaEsp({...ventaEsp, ruc_dni: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Ciudad</label>
-                  <input type="text" value={ventaEsp.ciudad} onChange={(e) => setVentaEsp({...ventaEsp, ciudad: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Vendedor</label>
-                  <input type="text" value={ventaEsp.vendedor} onChange={(e) => setVentaEsp({...ventaEsp, vendedor: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Monto S/</label>
-                  <input type="number" value={ventaEsp.monto} onChange={(e) => setVentaEsp({...ventaEsp, monto: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Cantidad</label>
-                  <input type="number" value={ventaEsp.cantidad} onChange={(e) => setVentaEsp({...ventaEsp, cantidad: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Facturado por</label>
-                  <input type="text" value={ventaEsp.facturado_por} onChange={(e) => setVentaEsp({...ventaEsp, facturado_por: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Fecha venta</label>
-                  <input type="date" value={ventaEsp.fecha_venta} onChange={(e) => setVentaEsp({...ventaEsp, fecha_venta: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">N° Guia / Factura</label>
-                  <input type="text" value={ventaEsp.guia_factura} onChange={(e) => setVentaEsp({...ventaEsp, guia_factura: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Tipo de pago</label>
-                  <select value={ventaEsp.tipo_pago} onChange={(e) => setVentaEsp({...ventaEsp, tipo_pago: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
-                    <option value="directo">Directo</option>
-                    <option value="credito">Credito</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Status</label>
-                  <select value={ventaEsp.status} onChange={(e) => setVentaEsp({...ventaEsp, status: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
-                    <option value="verde">Verde</option>
-                    <option value="naranja">Naranja</option>
-                    <option value="rojo">Rojo</option>
-                  </select>
-                </div>
-              </div>
-              {ventaEsp.tipo_pago === 'credito' && (
-                <div className="grid grid-cols-2 gap-4">
-                  <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Numero de cuotas</label>
-                    <input type="number" min={2} value={ventaEsp.num_cuotas || 2} onChange={(e) => setVentaEsp({...ventaEsp, num_cuotas: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                  </div>
-                  <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Fechas de pago</label>
-                    <input type="text" placeholder="ej: 01/04, 01/05" value={ventaEsp.fechas_pago} onChange={(e) => setVentaEsp({...ventaEsp, fechas_pago: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                  </div>
-                </div>
-              )}
-              <div>
-                <label className="text-xs text-gray-400 mb-1 block">Comentarios</label>
-                <textarea value={ventaEsp.comentarios} onChange={(e) => setVentaEsp({...ventaEsp, comentarios: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500 h-16" />
-              </div>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => setMostrarEspecializada(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
-              <button onClick={registrarVentaEspecializada} disabled={guardandoEsp} className={'flex-1 text-white py-2 rounded-lg text-sm font-medium ' + (guardandoEsp ? 'bg-gray-600' : 'bg-purple-600 hover:bg-purple-700')}>
-                {guardandoEsp ? 'Guardando...' : 'Registrar venta'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

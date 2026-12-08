@@ -58,7 +58,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
   const [cercaOI, setCercaOI] = useState({...campoVacio})
   const [interOD, setInterOD] = useState({...campoVacio})
   const [interOI, setInterOI] = useState({...campoVacio})
-  const [datosPaciente, setDatosPaciente] = useState({ nombres: '', apellidos: '', dni: '', telefono: '', email: '', ciudad: '', direccion: '' })
+  const [datosPaciente, setDatosPaciente] = useState({ nombres: '', apellidos: '', dni: '', ruc: '', nombre_optica: '', encargado: '', telefono: '', email: '', ciudad: '', direccion: '' })
 
   const antecedentesOpciones = ['Catarata', 'Glaucoma', 'Traumatismo ocular', 'Hipertension', 'Diabetes melitus', 'Otro']
 
@@ -103,7 +103,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     setCargando(true)
     const { data } = await supabase.from('pacientes').select('*').eq('id', id).single()
     setPaciente(data)
-    if (data) setDatosPaciente({ nombres: data.nombres || '', apellidos: data.apellidos || '', dni: data.dni || '', telefono: data.telefono || '', email: data.email || '', ciudad: data.ciudad || '', direccion: data.direccion || '' })
+    if (data) setDatosPaciente({ nombres: data.nombres || '', apellidos: data.apellidos || '', dni: data.dni || '', ruc: data.ruc || '', nombre_optica: data.nombre_optica || '', encargado: data.encargado || '', telefono: data.telefono || '', email: data.email || '', ciudad: data.ciudad || '', direccion: data.direccion || '' })
     setCargando(false)
   }
 
@@ -368,7 +368,10 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                 {[
                   { label: 'Nombres', key: 'nombres' },
                   { label: 'Apellidos', key: 'apellidos' },
-                  { label: 'DNI / RUC', key: 'dni' },
+                  { label: 'DNI', key: 'dni' },
+                  { label: 'RUC', key: 'ruc' },
+                  { label: 'Nombre de óptica', key: 'nombre_optica' },
+                  { label: 'Persona a cargo', key: 'encargado' },
                   { label: 'Telefono', key: 'telefono' },
                   { label: 'Email', key: 'email' },
                   { label: 'Ciudad', key: 'ciudad' },

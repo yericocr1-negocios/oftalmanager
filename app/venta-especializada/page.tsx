@@ -1,0 +1,567 @@
+'use client'
+import { useState, useEffect, useMemo } from 'react'
+import Sidebar from '../../components/Sidebar'
+import EscanerCodigo from '../../components/EscanerCodigo'
+import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
+import { buscarPorCodigo, redondear, soles } from '../../lib/productos'
+import { descargarGuiaPDF } from '../../lib/guiaPdf'
+
+const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
+const hoyISO = () => new Date().toISOString().split('T')[0]
+const inputClass = 'w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500'
+
+type Linea = { key: string, producto_id: string|null, codigo: string, nombre: string, cantidad: number, precio: number, costo: number, stock: number|null }
+
+const CABECERA_VACIA = {
+  cliente: '', ruc_dni: '', direccion: '', nombre_optica: '', encargado: '', ciudad: '',
+  vendedor: '', fecha_venta: hoyISO(), guia_factura: '', facturado_por: '',
+  tipo_pago: 'directo', metodo_pago: 'transferencia', num_cuotas: 2, envio: 0, comentarios: '', status: 'verde',
+}
+
+let contadorLinea = 0
+const nuevaKey = () => 'l' + (++contadorLinea) + '-' + Date.now()
+
+export default function VentaEspecializada() {
+  const [menuAbierto, setMenuAbierto] = useState(false)
+  const [tab, setTab] = useState<'nueva'|'historial'>('nueva')
+  const [empresaId, setEmpresaId] = useState<string|null>(null)
+  const [sedeId, setSedeId] = useState<string|null>(null)
+  const [empresa, setEmpresa] = useState<any>(null)
+  const [clientes, setClientes] = useState<any[]>([])
+  const [vendedores, setVendedores] = useState<any[]>([])
+  const [productos, setProductos] = useState<any[]>([])
+  const [historial, setHistorial] = useState<any[]>([])
+  const [cargando, setCargando] = useState(true)
+
+  const [clienteSel, setClienteSel] = useState<any>(null)
+  const [busquedaCliente, setBusquedaCliente] = useState('')
+  const [mostrarClientes, setMostrarClientes] = useState(false)
+  const [cab, setCab] = useState({ ...CABECERA_VACIA })
+  const [lineas, setLineas] = useState<Linea[]>([])
+  const [busquedaProd, setBusquedaProd] = useState('')
+  // Descuento: se guarda lo último que editó el usuario (% o total)
+  const [descuento, setDescuento] = useState<{ tipo: 'pct'|'total', valor: number }>({ tipo: 'pct', valor: 0 })
+  const [guardando, setGuardando] = useState(false)
+  const [ventaGuardada, setVentaGuardada] = useState<{ venta: any, items: any[] }|null>(null)
+
+  useEffect(() => { iniciar() }, [])
+
+  const iniciar = async () => {
+    const eid = await getEmpresaId()
+    const sid = await getSedeId()
+    setEmpresaId(eid); setSedeId(sid)
+    if (!eid) { setCargando(false); return }
+    const [empRes, cliRes, venRes, prodRes] = await Promise.all([
+      supabase.from('empresas').select('nombre, ruc, direccion, telefono, email').eq('id', eid).maybeSingle(),
+      supabase.from('pacientes').select('*').eq('empresa_id', eid).order('nombres'),
+      supabase.from('usuarios_empresas').select('nombres, apellidos, rol').eq('empresa_id', eid).in('rol', ['vendedor', 'admin']).eq('activo', true),
+      supabase.from('productos').select('id, codigo, codigo_barras, nombre, precio, costo, stock, categoria').eq('empresa_id', eid).order('nombre'),
+    ])
+    setEmpresa(empRes.data)
+    setClientes(cliRes.data || [])
+    setVendedores((venRes.data || []).filter((v: any) => v.nombres || v.apellidos))
+    setProductos(prodRes.data || [])
+    if (prodRes.error) alert('Error cargando productos: ' + prodRes.error.message)
+    setCab(c => ({ ...c, facturado_por: empRes.data?.nombre || '' }))
+    await cargarHistorial(eid)
+    setCargando(false)
+  }
+
+  const cargarHistorial = async (eid: string) => {
+    const { data, error } = await supabase
+      .from('ventas_especializadas')
+      .select('*, ventas_especializadas_detalle(*)')
+      .eq('empresa_id', eid).eq('origen', 'guia')
+      .order('created_at', { ascending: false }).limit(200)
+    if (error) { console.error(error); return }
+    setHistorial(data || [])
+  }
+
+  // ---------- Cliente ----------
+  const clientesFiltrados = clientes.filter(c => {
+    const t = busquedaCliente.toLowerCase()
+    return (`${c.nombres || ''} ${c.apellidos || ''}`).toLowerCase().includes(t) ||
+      (c.nombre_optica || '').toLowerCase().includes(t) ||
+      (c.dni || '').includes(busquedaCliente) || (c.ruc || '').includes(busquedaCliente)
+  }).slice(0, 8)
+
+  const elegirCliente = (c: any) => {
+    setClienteSel(c)
+    setBusquedaCliente('')
+    setMostrarClientes(false)
+    setCab(prev => ({
+      ...prev,
+      cliente: `${c.nombres || ''} ${c.apellidos || ''}`.trim(),
+      ruc_dni: c.ruc || c.dni || '',
+      direccion: c.direccion || '',
+      nombre_optica: c.nombre_optica || '',
+      encargado: c.encargado || '',
+      ciudad: c.ciudad || '',
+    }))
+  }
+
+  // ---------- Productos ----------
+  const agregarProducto = (p: any) => {
+    setLineas(prev => {
+      const ultima = prev[prev.length - 1]
+      // Escaneos seguidos del mismo producto suman cantidad; si no, se agrega una línea nueva (productos repetibles)
+      if (ultima && ultima.producto_id === p.id) {
+        return prev.map((l, i) => i === prev.length - 1 ? { ...l, cantidad: l.cantidad + 1 } : l)
+      }
+      return [...prev, {
+        key: nuevaKey(), producto_id: p.id, codigo: p.codigo || '', nombre: p.nombre,
+        cantidad: 1, precio: Number(p.precio) || 0, costo: Number(p.costo) || 0,
+        stock: p.stock === null || p.stock === undefined ? null : Number(p.stock),
+      }]
+    })
+  }
+
+  const agregarPorCodigo = (codigo: string) => {
+    const p = buscarPorCodigo(productos, codigo)
+    if (!p) return false
+    agregarProducto(p)
+    return true
+  }
+
+  const productosBuscados = busquedaProd.trim()
+    ? productos.filter(p => (p.nombre || '').toLowerCase().includes(busquedaProd.toLowerCase()) || (p.codigo || '').toLowerCase().includes(busquedaProd.toLowerCase())).slice(0, 8)
+    : []
+
+  const editarLinea = (key: string, campo: 'cantidad'|'precio', valor: number) =>
+    setLineas(prev => prev.map(l => l.key === key ? { ...l, [campo]: valor } : l))
+  const duplicarLinea = (key: string) =>
+    setLineas(prev => prev.flatMap(l => l.key === key ? [l, { ...l, key: nuevaKey() }] : [l]))
+  const quitarLinea = (key: string) => setLineas(prev => prev.filter(l => l.key !== key))
+
+  // ---------- Totales ----------
+  const subtotal = redondear(lineas.reduce((s, l) => s + (l.cantidad || 0) * (l.precio || 0), 0))
+  const total = redondear(descuento.tipo === 'total'
+    ? descuento.valor
+    : subtotal * (1 - (descuento.valor || 0) / 100))
+  const descuentoPct = descuento.tipo === 'pct'
+    ? (descuento.valor || 0)
+    : (subtotal > 0 ? redondear((1 - total / subtotal) * 100) : 0)
+  const gravada = redondear(total / 1.18)
+  const igv = redondear(total - gravada)
+  const cantidadTotal = lineas.reduce((s, l) => s + (l.cantidad || 0), 0)
+  const costoTotal = redondear(lineas.reduce((s, l) => s + (l.cantidad || 0) * (l.costo || 0), 0))
+  const margen = redondear(total - costoTotal - (Number(cab.envio) || 0))
+
+  const fechasCuotas = useMemo(() => {
+    if (cab.tipo_pago !== 'credito') return []
+    const base = new Date((cab.fecha_venta || hoyISO()) + 'T12:00:00')
+    return Array.from({ length: Math.max(1, cab.num_cuotas || 1) }, (_, i) => {
+      const d = new Date(base); d.setMonth(d.getMonth() + i + 1)
+      return d.toISOString().split('T')[0]
+    })
+  }, [cab.tipo_pago, cab.num_cuotas, cab.fecha_venta])
+
+  // ---------- Guardar ----------
+  const siguienteNumeroGuia = async () => {
+    const { count } = await supabase.from('ventas_especializadas').select('id', { count: 'exact', head: true })
+      .eq('empresa_id', empresaId).eq('origen', 'guia')
+    return 'GE-' + String((count || 0) + 1).padStart(6, '0')
+  }
+
+  const validar = () => {
+    if (!empresaId) return 'No se encontró la empresa'
+    if (!cab.cliente.trim()) return 'Elige o escribe el cliente'
+    if (!cab.vendedor) return 'Elige el vendedor'
+    if (!cab.fecha_venta) return 'Elige la fecha'
+    if (lineas.length === 0) return 'Agrega al menos un producto'
+    if (lineas.some(l => !(l.cantidad > 0))) return 'Todas las cantidades deben ser mayores a 0'
+    if (lineas.some(l => l.precio < 0)) return 'Hay precios negativos'
+    if (total < 0) return 'El total no puede ser negativo'
+    return ''
+  }
+
+  const guardar = async () => {
+    const err = validar()
+    if (err) { alert(err); return }
+
+    // Stock: avisar y permitir (sumando líneas repetidas del mismo producto)
+    const porProducto: Record<string, { nombre: string, cant: number, stock: number }> = {}
+    for (const l of lineas) {
+      if (!l.producto_id || l.stock === null) continue
+      porProducto[l.producto_id] = porProducto[l.producto_id] || { nombre: l.nombre, cant: 0, stock: l.stock }
+      porProducto[l.producto_id].cant += l.cantidad
+    }
+    const faltantes = Object.values(porProducto).filter(x => x.cant > x.stock)
+    if (faltantes.length > 0) {
+      const lista = faltantes.map(x => `• ${x.nombre}: vendes ${x.cant}, hay ${x.stock}`).join('\n')
+      if (!confirm('Stock insuficiente:\n' + lista + '\n\n¿Vender de todas formas? El stock quedará en negativo.')) return
+    }
+
+    setGuardando(true)
+    const guia = cab.guia_factura.trim() || await siguienteNumeroGuia()
+    const fecha = cab.fecha_venta
+    const venta: any = {
+      empresa_id: empresaId,
+      sede_id: sedeId,
+      paciente_id: clienteSel ? clienteSel.id : null,
+      mes: meses[new Date(fecha + 'T12:00:00').getMonth()],
+      cliente: cab.cliente.trim(),
+      ruc_dni: cab.ruc_dni, ciudad: cab.ciudad, direccion: cab.direccion,
+      nombre_optica: cab.nombre_optica, encargado: cab.encargado,
+      vendedor: cab.vendedor,
+      monto: total,
+      cantidad: cantidadTotal,
+      precio_unitario: cantidadTotal > 0 ? redondear(total / cantidadTotal) : 0,
+      precio_costo: cantidadTotal > 0 ? redondear(costoTotal / cantidadTotal) : 0,
+      envio: Number(cab.envio) || 0,
+      margen,
+      subtotal,
+      descuento_pct: descuentoPct,
+      facturado_por: cab.facturado_por,
+      fecha_venta: fecha,
+      guia_factura: guia,
+      comentarios: cab.comentarios,
+      tipo_pago: cab.tipo_pago,
+      num_cuotas: cab.tipo_pago === 'credito' ? fechasCuotas.length : 0,
+      fechas_pago: fechasCuotas.join(', '),
+      status: cab.status,
+      origen: 'guia',
+    }
+    const items = lineas.map(l => ({
+      producto_id: l.producto_id, codigo: l.codigo, nombre_producto: l.nombre,
+      cantidad: l.cantidad, precio_unitario: l.precio, costo_unitario: l.costo,
+      subtotal: redondear(l.cantidad * l.precio),
+    }))
+
+    // 1) Cabecera + productos + descuento de stock en una sola transacción
+    const { data: ventaId, error } = await supabase.rpc('registrar_venta_especializada', { p_venta: venta, p_items: items })
+    if (error) {
+      setGuardando(false)
+      alert('No se guardó la venta: ' + error.message + (error.code === 'PGRST202' ? '\n\nFalta ejecutar el SQL 06 en Supabase.' : ''))
+      return
+    }
+
+    // 2) Verificar leyendo de vuelta desde la base
+    const { data: leida, error: errLeer } = await supabase.from('ventas_especializadas').select('*').eq('id', ventaId).single()
+    if (errLeer || !leida) {
+      setGuardando(false)
+      alert('La venta no se pudo verificar en la base: ' + (errLeer?.message || 'no encontrada'))
+      return
+    }
+
+    // 3) Finanzas: contado -> ingreso en caja; crédito -> cuotas por cobrar
+    const avisos: string[] = []
+    if (cab.tipo_pago === 'directo') {
+      const { error: e } = await supabase.from('caja').insert([{
+        empresa_id: empresaId, sede_id: sedeId, paciente_id: venta.paciente_id,
+        tipo: 'ingreso', concepto: `Venta especializada ${guia} - ${venta.cliente}`,
+        monto: total, metodo_pago: cab.metodo_pago, cliente_nombre: venta.cliente,
+        fecha: new Date().toISOString(),
+      }])
+      if (e) avisos.push('Caja: ' + e.message)
+    } else {
+      const n = fechasCuotas.length
+      const base = Math.floor((total / n) * 100) / 100
+      const { error: e } = await supabase.from('cuotas_pago').insert(fechasCuotas.map((f, i) => ({
+        empresa_id: empresaId, paciente_id: venta.paciente_id, cliente_nombre: venta.cliente,
+        numero_cuota: i + 1, fecha_vencimiento: f, estado: 'pendiente',
+        monto: i === n - 1 ? redondear(total - base * (n - 1)) : base,
+      })))
+      if (e) avisos.push('Cuotas: ' + e.message)
+    }
+
+    // Actualizar stock en pantalla
+    const vendidos: Record<string, number> = {}
+    for (const l of lineas) if (l.producto_id) vendidos[l.producto_id] = (vendidos[l.producto_id] || 0) + l.cantidad
+    setProductos(prev => prev.map(p => vendidos[p.id] ? { ...p, stock: Number(p.stock || 0) - vendidos[p.id] } : p))
+
+    setGuardando(false)
+    setVentaGuardada({ venta: leida, items })
+    if (empresaId) cargarHistorial(empresaId)
+    if (avisos.length) alert('La venta se guardó, pero hubo errores al registrar en Finanzas:\n' + avisos.join('\n'))
+  }
+
+  const nuevaVenta = () => {
+    setVentaGuardada(null)
+    setClienteSel(null)
+    setCab({ ...CABECERA_VACIA, fecha_venta: hoyISO(), facturado_por: empresa?.nombre || '' })
+    setLineas([])
+    setDescuento({ tipo: 'pct', valor: 0 })
+  }
+
+  const pdfHistorial = (v: any) => {
+    const items = (v.ventas_especializadas_detalle || [])
+      .sort((a: any, b: any) => String(a.created_at).localeCompare(String(b.created_at)))
+    descargarGuiaPDF(v, items, empresa)
+  }
+
+  // ---------- UI ----------
+  return (
+    <div className="flex h-screen bg-gray-950 text-white">
+      <Sidebar menuAbierto={menuAbierto} setMenuAbierto={setMenuAbierto} />
+      <div className="flex-1 overflow-auto">
+        <div className="border-b border-gray-800 px-4 md:px-8 py-4 flex justify-between items-center">
+          <div className="flex items-center gap-3">
+            <button onClick={() => setMenuAbierto(!menuAbierto)} className="md:hidden text-gray-400 hover:text-white text-xl">☰</button>
+            <div>
+              <h2 className="text-base md:text-lg font-semibold">Venta especializada</h2>
+              <p className="text-xs md:text-sm text-gray-400">Mayoristas · guía con productos</p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            {(['nueva', 'historial'] as const).map(t => (
+              <button key={t} onClick={() => setTab(t)} className={'px-3 py-2 rounded-lg text-xs md:text-sm ' + (tab === t ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400 hover:bg-gray-700')}>
+                {t === 'nueva' ? 'Nueva guía' : 'Historial'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {cargando ? (
+          <div className="text-center text-gray-400 py-12">Cargando...</div>
+        ) : tab === 'historial' ? (
+          <div className="p-4 md:p-8">
+            {historial.length === 0 ? (
+              <p className="text-center text-gray-400 py-12 text-sm">Aún no hay guías registradas desde esta sección.</p>
+            ) : (
+              <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b border-gray-800 text-xs text-gray-400 uppercase">
+                      <th className="text-left px-4 py-3">Guía</th><th className="text-left px-4 py-3">Fecha</th>
+                      <th className="text-left px-4 py-3">Cliente</th><th className="text-left px-4 py-3">Vendedor</th>
+                      <th className="text-right px-4 py-3">Productos</th><th className="text-right px-4 py-3">Total</th>
+                      <th className="px-4 py-3"></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {historial.map(v => (
+                      <tr key={v.id} className="border-b border-gray-800 hover:bg-gray-800">
+                        <td className="px-4 py-3 font-medium">{v.guia_factura || '-'}</td>
+                        <td className="px-4 py-3 text-gray-300">{v.fecha_venta || '-'}</td>
+                        <td className="px-4 py-3">{v.cliente}<span className="block text-xs text-gray-500">{v.nombre_optica || ''}</span></td>
+                        <td className="px-4 py-3 text-gray-300">{v.vendedor || '-'}</td>
+                        <td className="px-4 py-3 text-right text-gray-300">{v.cantidad || 0}</td>
+                        <td className="px-4 py-3 text-right font-medium text-green-400">{soles(v.monto)}</td>
+                        <td className="px-4 py-3 text-right"><button onClick={() => pdfHistorial(v)} className="text-blue-400 hover:text-blue-300 text-xs">⬇ PDF</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : ventaGuardada ? (
+          <div className="p-4 md:p-8 max-w-xl">
+            <div className="bg-gray-900 border border-green-700 rounded-xl p-6">
+              <p className="text-green-400 font-semibold mb-1">✓ Venta guardada y verificada</p>
+              <p className="text-sm text-gray-300 mb-4">
+                Guía <b>{ventaGuardada.venta.guia_factura}</b> · {ventaGuardada.venta.cliente} · {soles(ventaGuardada.venta.monto)}
+              </p>
+              <p className="text-xs text-gray-400 mb-4">Se descontó el stock, aparece en Control de ventas, Contabilidad y en el historial del cliente{ventaGuardada.venta.tipo_pago === 'credito' ? ', y se crearon las cuotas por cobrar' : ', y se registró el ingreso en Caja'}.</p>
+              <div className="flex gap-3">
+                <button onClick={() => descargarGuiaPDF(ventaGuardada.venta, ventaGuardada.items, empresa)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">⬇ Descargar PDF</button>
+                <button onClick={nuevaVenta} className="bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg text-sm">+ Nueva venta</button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="p-4 md:p-8 space-y-4">
+            {/* Cliente, vendedor, fecha */}
+            <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
+              <h3 className="text-sm font-semibold mb-4">Cliente</h3>
+              <div className="relative mb-4">
+                <input type="text" placeholder="Buscar cliente por nombre, óptica, RUC o DNI..." value={busquedaCliente}
+                  onChange={(e) => { setBusquedaCliente(e.target.value); setMostrarClientes(true) }}
+                  onFocus={() => setMostrarClientes(true)} className={inputClass} />
+                {mostrarClientes && busquedaCliente && (
+                  <div className="absolute top-full left-0 right-0 bg-gray-800 border border-gray-700 rounded-lg mt-1 z-20 max-h-64 overflow-auto">
+                    {clientesFiltrados.map(c => (
+                      <button key={c.id} onClick={() => elegirCliente(c)} className="w-full text-left px-3 py-2 hover:bg-gray-700 text-sm">
+                        <p>{c.nombres} {c.apellidos} {c.nombre_optica ? <span className="text-gray-400">· {c.nombre_optica}</span> : null}</p>
+                        <p className="text-xs text-gray-400">{c.ruc || c.dni || 'Sin RUC/DNI'} · {c.ciudad || '-'}</p>
+                      </button>
+                    ))}
+                    {clientesFiltrados.length === 0 && <p className="px-3 py-2 text-xs text-gray-400">Sin resultados. Puedes llenar los datos a mano abajo.</p>}
+                  </div>
+                )}
+              </div>
+              {clienteSel && (
+                <div className="mb-4 bg-blue-900/50 rounded-lg px-3 py-2 flex justify-between items-center">
+                  <p className="text-xs text-blue-300">Cliente registrado: {clienteSel.nombres} {clienteSel.apellidos} (la venta quedará en su historial)</p>
+                  <button onClick={() => setClienteSel(null)} className="text-blue-300 text-xs">Quitar</button>
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {([
+                  ['cliente', 'Nombre / Razón social *'], ['ruc_dni', 'RUC / DNI'], ['nombre_optica', 'Nombre de óptica'],
+                  ['encargado', 'Persona a cargo'], ['direccion', 'Dirección'], ['ciudad', 'Ciudad'],
+                ] as const).map(([k, label]) => (
+                  <div key={k}>
+                    <label className="text-xs text-gray-400 mb-1 block">{label}</label>
+                    <input type="text" value={(cab as any)[k]} onChange={(e) => setCab({ ...cab, [k]: e.target.value })} className={inputClass} />
+                  </div>
+                ))}
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Vendedor *</label>
+                  <select value={cab.vendedor} onChange={(e) => setCab({ ...cab, vendedor: e.target.value })} className={inputClass}>
+                    <option value="">Seleccionar...</option>
+                    {vendedores.map((v, i) => {
+                      const nombre = `${v.nombres || ''} ${v.apellidos || ''}`.trim()
+                      return <option key={i} value={nombre}>{nombre}</option>
+                    })}
+                  </select>
+                  {vendedores.length === 0 && <p className="text-[11px] text-orange-400 mt-1">Registra a tu equipo en Configuración → Equipo.</p>}
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Fecha *</label>
+                  <input type="date" value={cab.fecha_venta} onChange={(e) => setCab({ ...cab, fecha_venta: e.target.value })} className={inputClass} />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">N° guía / factura</label>
+                  <input type="text" placeholder="Vacío = automático (GE-000001)" value={cab.guia_factura} onChange={(e) => setCab({ ...cab, guia_factura: e.target.value })} className={inputClass} />
+                </div>
+              </div>
+            </div>
+
+            {/* Productos */}
+            <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
+              <h3 className="text-sm font-semibold mb-3">Productos</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-4">
+                <EscanerCodigo onCodigo={agregarPorCodigo} />
+                <div className="relative">
+                  <input type="text" placeholder="O busca por nombre..." value={busquedaProd} onChange={(e) => setBusquedaProd(e.target.value)} className="w-full bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:border-blue-500" />
+                  {productosBuscados.length > 0 && (
+                    <div className="absolute top-full left-0 right-0 bg-gray-800 border border-gray-700 rounded-lg mt-1 z-20 max-h-64 overflow-auto">
+                      {productosBuscados.map(p => (
+                        <button key={p.id} onClick={() => { agregarProducto(p); setBusquedaProd('') }} className="w-full text-left px-3 py-2 hover:bg-gray-700 text-sm flex justify-between">
+                          <span>{p.nombre} <span className="text-xs text-gray-400">{p.codigo}</span></span>
+                          <span className="text-xs text-gray-400">{soles(p.precio)} · stock {p.stock ?? 0}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {lineas.length === 0 ? (
+                <p className="text-center text-gray-500 text-sm py-8">Escanea o busca productos para agregarlos a la guía.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-800 text-xs text-gray-400 uppercase">
+                        <th className="text-left px-2 py-2">#</th><th className="text-left px-2 py-2">Código</th>
+                        <th className="text-left px-2 py-2">Producto</th><th className="text-right px-2 py-2">Cant.</th>
+                        <th className="text-right px-2 py-2">P. unit. S/</th><th className="text-right px-2 py-2">Importe</th><th></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lineas.map((l, i) => (
+                        <tr key={l.key} className="border-b border-gray-800">
+                          <td className="px-2 py-2 text-gray-500">{i + 1}</td>
+                          <td className="px-2 py-2 text-gray-400 text-xs">{l.codigo}</td>
+                          <td className="px-2 py-2">
+                            {l.nombre}
+                            {l.stock !== null && <span className={'block text-[11px] ' + (l.stock <= 0 ? 'text-red-400' : 'text-gray-500')}>stock {l.stock}</span>}
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <input type="number" min={1} value={l.cantidad} onChange={(e) => editarLinea(l.key, 'cantidad', Number(e.target.value))} className="w-20 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-right" />
+                          </td>
+                          <td className="px-2 py-2 text-right">
+                            <input type="number" min={0} step="0.01" value={l.precio} onChange={(e) => editarLinea(l.key, 'precio', Number(e.target.value))} className="w-24 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-right" />
+                          </td>
+                          <td className="px-2 py-2 text-right font-medium">{soles(l.cantidad * l.precio)}</td>
+                          <td className="px-2 py-2 text-right whitespace-nowrap">
+                            <button onClick={() => duplicarLinea(l.key)} title="Repetir línea" className="text-gray-400 hover:text-white text-xs mr-2">⧉</button>
+                            <button onClick={() => quitarLinea(l.key)} title="Quitar" className="text-red-400 hover:text-red-300 text-xs">✕</button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Pago y totales */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6 space-y-3">
+                <h3 className="text-sm font-semibold">Pago</h3>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Forma de pago</label>
+                    <select value={cab.tipo_pago} onChange={(e) => setCab({ ...cab, tipo_pago: e.target.value })} className={inputClass}>
+                      <option value="directo">Contado</option>
+                      <option value="credito">Crédito (cuotas)</option>
+                    </select>
+                  </div>
+                  {cab.tipo_pago === 'directo' ? (
+                    <div>
+                      <label className="text-xs text-gray-400 mb-1 block">Método</label>
+                      <select value={cab.metodo_pago} onChange={(e) => setCab({ ...cab, metodo_pago: e.target.value })} className={inputClass}>
+                        <option value="transferencia">Transferencia</option>
+                        <option value="efectivo">Efectivo</option>
+                        <option value="yape">Yape</option>
+                        <option value="plin">Plin</option>
+                        <option value="tarjeta">Tarjeta</option>
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-xs text-gray-400 mb-1 block">N° de cuotas</label>
+                      <input type="number" min={1} max={36} value={cab.num_cuotas} onChange={(e) => setCab({ ...cab, num_cuotas: Number(e.target.value) })} className={inputClass} />
+                    </div>
+                  )}
+                </div>
+                {cab.tipo_pago === 'credito' && fechasCuotas.length > 0 && (
+                  <p className="text-xs text-gray-400">Vencimientos: {fechasCuotas.join(', ')} · {soles(total / fechasCuotas.length)} c/u aprox.</p>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Facturado por</label>
+                    <input type="text" value={cab.facturado_por} onChange={(e) => setCab({ ...cab, facturado_por: e.target.value })} className={inputClass} />
+                  </div>
+                  <div>
+                    <label className="text-xs text-gray-400 mb-1 block">Costo de envío S/</label>
+                    <input type="number" min={0} value={cab.envio} onChange={(e) => setCab({ ...cab, envio: Number(e.target.value) })} className={inputClass} />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Comentarios</label>
+                  <textarea value={cab.comentarios} onChange={(e) => setCab({ ...cab, comentarios: e.target.value })} className={inputClass + ' h-16'} />
+                </div>
+              </div>
+
+              <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
+                <h3 className="text-sm font-semibold mb-3">Totales</h3>
+                <div className="space-y-2 text-sm">
+                  <div className="flex justify-between"><span className="text-gray-400">Subtotal ({cantidadTotal} uds)</span><span>{soles(subtotal)}</span></div>
+                  <div className="flex justify-between items-center gap-2">
+                    <span className="text-gray-400">Descuento %</span>
+                    <input type="number" min={0} max={100} step="0.01"
+                      value={descuento.tipo === 'pct' ? descuento.valor : descuentoPct}
+                      onChange={(e) => setDescuento({ tipo: 'pct', valor: Number(e.target.value) })}
+                      className="w-24 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-right" />
+                  </div>
+                  {subtotal - total > 0.004 && (
+                    <div className="flex justify-between text-orange-300"><span>Descuento</span><span>- {soles(subtotal - total)}</span></div>
+                  )}
+                  <div className="flex justify-between text-gray-400"><span>Op. gravada</span><span>{soles(gravada)}</span></div>
+                  <div className="flex justify-between text-gray-400"><span>IGV 18% (incluido)</span><span>{soles(igv)}</span></div>
+                  <div className="flex justify-between items-center border-t border-gray-800 pt-3">
+                    <span className="font-bold text-base">TOTAL S/</span>
+                    <input type="number" min={0} step="0.01"
+                      value={descuento.tipo === 'total' ? descuento.valor : total}
+                      onChange={(e) => setDescuento({ tipo: 'total', valor: Number(e.target.value) })}
+                      className="w-32 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-right text-lg font-bold text-green-400" />
+                  </div>
+                  <p className="text-[11px] text-gray-500 text-right">Puedes escribir el total final y el descuento % se calcula solo.</p>
+                  <div className="flex justify-between text-xs text-gray-500 pt-2"><span>Costo productos / margen</span><span>{soles(costoTotal)} / <span className={margen < 0 ? 'text-red-400' : 'text-emerald-400'}>{soles(margen)}</span></span></div>
+                </div>
+                <button onClick={guardar} disabled={guardando} className={'w-full mt-5 text-white py-3 rounded-lg font-bold ' + (guardando ? 'bg-gray-600' : 'bg-purple-600 hover:bg-purple-700')}>
+                  {guardando ? 'Guardando...' : 'Guardar venta ' + soles(total)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

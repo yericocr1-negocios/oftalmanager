@@ -8,6 +8,7 @@ const menuCompleto = [
   { icon: '👤', label: 'Clientes', href: '/pacientes', key: 'pacientes', roles: ['admin','doctor','vendedor','recepcion'] },
   { icon: '📅', label: 'Agenda', href: '/agenda', key: 'agenda', roles: ['admin','doctor','recepcion'] },
   { icon: '💰', label: 'Ventas diarias', href: '/ventas', key: 'ventas', roles: ['admin','vendedor'] },
+  { icon: '🧾', label: 'Venta especializada', href: '/venta-especializada', key: 'venta_especializada', roles: ['admin','vendedor'] },
   { icon: '📊', label: 'Control de ventas', href: '/control-ventas', key: 'control_ventas', roles: ['admin','vendedor'] },
   { icon: '📦', label: 'Inventario', href: '/inventario', key: 'inventario', roles: ['admin','vendedor'] },
   { icon: '💳', label: 'Finanzas', href: '/finanzas', key: 'finanzas', roles: ['admin'] },
