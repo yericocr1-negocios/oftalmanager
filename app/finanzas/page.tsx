@@ -134,6 +134,7 @@ export default function Finanzas() {
       concepto: nuevoMov.concepto,
       monto: nuevoMov.monto, metodo_pago: nuevoMov.metodo,
       cliente_nombre: nombreCliente,
+      paciente_id: clienteMovSeleccionado?.id || null,
       fecha: nuevoMov.fecha ? new Date(nuevoMov.fecha).toISOString() : new Date().toISOString(),
     }]).select().single()
 
@@ -187,6 +188,7 @@ export default function Finanzas() {
 
     const { error } = await supabase.from('cuotas_pago').insert([{
       empresa_id: empresaId,
+      paciente_id: clienteCuotaSeleccionado?.id || null,
       cliente_nombre: nombreCliente,
       ciudad,
       numero_cuota: nuevaCuota.numero_cuota,
@@ -237,6 +239,7 @@ export default function Finanzas() {
 
   const guardarPagar = async () => {
     if (!nuevoPagar.proveedor) { alert('Ingresa el proveedor'); return }
+    const pendiente = nuevoPagar.total - nuevoPagar.pagado
     const { data, error } = await supabase.from('cuentas_pagar').insert([{
       empresa_id: empresaId,
       proveedor: nuevoPagar.proveedor,
@@ -245,11 +248,24 @@ export default function Finanzas() {
       producto: nuevoPagar.producto,
       total: nuevoPagar.total,
       pagado: nuevoPagar.pagado,
-      pendiente: nuevoPagar.total - nuevoPagar.pagado,
+      pendiente,
       fecha_vencimiento: nuevoPagar.fecha_vencimiento || null,
       estado: nuevoPagar.estado,
     }]).select().single()
-    if (error) { alert('Error: ' + error.message); return }
+    if (error) { alert('Error al guardar cuenta por pagar: ' + error.message); return }
+
+    // Refleja automáticamente en Contabilidad > Compras
+    await supabase.from('contabilidad_compras').insert([{
+      empresa_id: empresaId,
+      empresa_proveedor: nuevoPagar.proveedor,
+      fecha: nuevoPagar.fecha_venta || nuevoPagar.fecha_vencimiento || new Date().toISOString().split('T')[0],
+      producto_servicio: nuevoPagar.producto || '',
+      comentario: `${nuevoPagar.tipo || 'Cuenta por pagar'} — Pagado: S/ ${nuevoPagar.pagado} | Pendiente: S/ ${pendiente}`,
+      guia_factura: '',
+      monto: nuevoPagar.total,
+      impuesto: Math.round(nuevoPagar.total * 0.18 * 100) / 100,
+    }])
+
     setPagar([data, ...pagar])
     setMostrarPagar(false)
     setNuevoPagar({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente' })

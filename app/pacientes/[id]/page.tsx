@@ -27,6 +27,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
   const [citas, setCitas] = useState<any[]>([])
   const [cuotasPaciente, setCuotasPaciente] = useState<any[]>([])
   const [enviosPaciente, setEnviosPaciente] = useState<any[]>([])
+  const [cajaPaciente, setCajaPaciente] = useState<any[]>([])
   const [doctores, setDoctores] = useState<any[]>([])
   const [menuAbierto, setMenuAbierto] = useState(false)
   const [empresaId, setEmpresaId] = useState<string|null>(null)
@@ -86,8 +87,9 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     cargarCitas(id)
     cargarHistorias(id)
     cargarDoctores(eid)
-    cargarCuotasPaciente(id, eid)
+    cargarCuotasPaciente(id)
     cargarEnvios(id)
+    cargarCajaPaciente(id)
   }
 
   const cargarDoctores = async (eid: string|null) => {
@@ -156,15 +158,22 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     setCitas(data || [])
   }
 
-  const cargarCuotasPaciente = async (id: string, eid: string|null) => {
-    const query = supabase.from('cuotas_pago').select('*').order('created_at', { ascending: false })
-    if (eid) query.eq('empresa_id', eid)
-    const { data: pacienteData } = await supabase.from('pacientes').select('nombres, apellidos').eq('id', id).single()
-    if (pacienteData) {
-      query.ilike('cliente_nombre', '%' + pacienteData.nombres + '%')
-    }
-    const { data } = await query
+  const cargarCuotasPaciente = async (id: string) => {
+    const { data } = await supabase
+      .from('cuotas_pago')
+      .select('*')
+      .eq('paciente_id', id)
+      .order('created_at', { ascending: false })
     setCuotasPaciente(data || [])
+  }
+
+  const cargarCajaPaciente = async (id: string) => {
+    const { data } = await supabase
+      .from('caja')
+      .select('*')
+      .eq('paciente_id', id)
+      .order('fecha', { ascending: false })
+    setCajaPaciente(data || [])
   }
 
   const cargarEnvios = async (id: string) => {
@@ -616,6 +625,45 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                   </table>
                 )}
               </div>
+            </div>
+          )}
+
+          {tab === 'compras' && cajaPaciente.length > 0 && (
+            <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden mt-6">
+              <div className="px-6 py-4 border-b border-gray-800 flex justify-between items-center">
+                <h3 className="font-semibold">Movimientos en Caja (Finanzas)</h3>
+                <span className="text-sm text-gray-400">{cajaPaciente.length} registros</span>
+              </div>
+              <table className="w-full">
+                <thead>
+                  <tr className="border-b border-gray-800">
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Fecha</th>
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Concepto</th>
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Tipo</th>
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Método</th>
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Monto</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cajaPaciente.map((m) => (
+                    <tr key={m.id} className="border-b border-gray-800 hover:bg-gray-800">
+                      <td className="px-6 py-3 text-sm text-gray-300 whitespace-nowrap">
+                        {m.fecha ? new Date(m.fecha).toLocaleDateString('es-PE') : '-'}
+                      </td>
+                      <td className="px-6 py-3 text-sm text-gray-200">{m.concepto || '-'}</td>
+                      <td className="px-6 py-3">
+                        <span className={'text-xs px-2 py-1 rounded-full text-white ' + (m.tipo === 'ingreso' ? 'bg-green-600' : 'bg-red-600')}>
+                          {m.tipo}
+                        </span>
+                      </td>
+                      <td className="px-6 py-3 text-sm text-gray-300 capitalize">{m.metodo_pago || '-'}</td>
+                      <td className={'px-6 py-3 text-sm font-bold ' + (m.tipo === 'ingreso' ? 'text-green-400' : 'text-red-400')}>
+                        S/ {Number(m.monto || 0).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
 

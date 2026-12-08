@@ -146,32 +146,8 @@ export default function ControlVentas() {
 
     if (error) { alert('Error: ' + error.message); return }
 
-    // Registrar en contabilidad ventas automáticamente
-    await supabase.from('contabilidad_ventas').insert([{
-      empresa_id: empresaId,
-      mes: nueva.mes,
-      cliente: clienteNombre,
-      ruc_dni: nueva.ruc_dni,
-      ciudad: nueva.ciudad,
-      vendedor: nueva.vendedor,
-      monto_venta: nueva.monto,
-      impuesto,
-      cantidad: nueva.cantidad,
-      precio_unitario: precioUnitario,
-      precio_costo: nueva.precio_costo || 0,
-      margen,
-      facturado_por: nueva.facturado_por,
-      fecha: nueva.fecha_venta || new Date().toISOString().split('T')[0],
-      guia_factura: nueva.guia_factura,
-      comentarios: nueva.comentarios,
-      tipo_pago: nueva.tipo_pago,
-      num_cuotas: nueva.num_cuotas,
-      fechas_pago: nueva.fechas_pago,
-      status: nueva.status,
-      origen: 'venta_especializada',
-      venta_especializada_id: data.id
-    }])
-
+    // ventas_especializadas es la única fuente de verdad:
+    // Contabilidad > Ventas ya lee de esta misma tabla, no hay doble escritura.
     setVentas([data, ...ventas])
     setMostrarNueva(false)
     setClienteNuevaSeleccionado(null)
