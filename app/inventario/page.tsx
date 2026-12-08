@@ -9,8 +9,14 @@ const PRODUCTO_VACIO = {
   codigo: '', nombre: '', linea_marca: '', material: '', color: '', talla: '',
   categoria: '', unidad: 'unidad', stock: 0, minimo: 5, costo: 0, precio: 0,
   referencia_interna: '', codigo_osce: '', codigo_barras: '', detraccion: false,
-  imagen_url: ''
+  imagen_url: '',
+  es_lente: false, tipo_lente: '', indice_refraccion: '' as any, grosor: '', tratamiento: ''
 }
+
+const TIPOS_LENTE = ['Monofocal', 'Bifocal', 'Progresivo', 'Ocupacional', 'Contacto']
+const INDICES = ['1.50', '1.53', '1.56', '1.59', '1.60', '1.61', '1.67', '1.74']
+const GROSORES = ['Estándar', 'Delgado', 'Extra delgado', 'Ultra delgado']
+const TRATAMIENTOS = ['Antirreflejo', 'Blue cut / filtro luz azul', 'Fotocromático', 'Polarizado', 'Endurecido', 'UV400', 'Hidrofóbico']
 
 export default function Inventario() {
   const [productos, setProductos] = useState<any[]>([])
@@ -30,6 +36,7 @@ export default function Inventario() {
   const [imagenPreview, setImagenPreview] = useState<string|null>(null)
   const [nuevoProducto, setNuevoProducto] = useState({ ...PRODUCTO_VACIO })
   const [editandoId, setEditandoId] = useState<string|null>(null)
+  const [filtroLente, setFiltroLente] = useState({ marca: '', tipo: '', indice: '', tratamiento: '' })
 
   useEffect(() => { iniciar() }, [])
 
@@ -96,6 +103,7 @@ export default function Inventario() {
       codigo_barras: (nuevoProducto.codigo_barras || '').trim(),
       empresa_id: empresaId,
       margen: margenPct(nuevoProducto.precio, nuevoProducto.costo),
+      indice_refraccion: nuevoProducto.indice_refraccion === '' || nuevoProducto.indice_refraccion === null ? null : Number(nuevoProducto.indice_refraccion),
       imagen_url: imagenPreview || ''
     }
     const query = editandoId
@@ -271,6 +279,37 @@ export default function Inventario() {
             <label className="text-xs text-gray-400 mb-1 block">Codigo de barras de fábrica (opcional)</label>
             <input type="text" placeholder="Si lo dejas vacío, el código de barras se genera con el código corto" value={nuevoProducto.codigo_barras} onChange={(e) => setNuevoProducto({...nuevoProducto, codigo_barras: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
           </div>
+          <div className="border border-gray-700 rounded-lg p-3 space-y-3">
+            <label className="flex items-center gap-3 text-sm text-gray-300">
+              <input type="checkbox" checked={!!nuevoProducto.es_lente} onChange={(e) => setNuevoProducto({...nuevoProducto, es_lente: e.target.checked})} className="w-4 h-4" />
+              Es un lente / luna (agregar datos técnicos)
+            </label>
+            {nuevoProducto.es_lente && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Tipo de lente</label>
+                  <input list="dl-tipos" value={nuevoProducto.tipo_lente || ''} onChange={(e) => setNuevoProducto({...nuevoProducto, tipo_lente: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Índice de refracción</label>
+                  <input list="dl-indices" type="number" step="0.01" min="1.4" max="2" value={nuevoProducto.indice_refraccion ?? ''} onChange={(e) => setNuevoProducto({...nuevoProducto, indice_refraccion: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Grosor</label>
+                  <input list="dl-grosores" value={nuevoProducto.grosor || ''} onChange={(e) => setNuevoProducto({...nuevoProducto, grosor: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Tratamiento</label>
+                  <input list="dl-tratamientos" placeholder="ej: Antirreflejo + Blue cut" value={nuevoProducto.tratamiento || ''} onChange={(e) => setNuevoProducto({...nuevoProducto, tratamiento: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <p className="col-span-2 text-[11px] text-gray-500">La marca va en "Linea / Marca" y el material en "Material".</p>
+                <datalist id="dl-tipos">{TIPOS_LENTE.map(x => <option key={x} value={x} />)}</datalist>
+                <datalist id="dl-indices">{INDICES.map(x => <option key={x} value={x} />)}</datalist>
+                <datalist id="dl-grosores">{GROSORES.map(x => <option key={x} value={x} />)}</datalist>
+                <datalist id="dl-tratamientos">{TRATAMIENTOS.map(x => <option key={x} value={x} />)}</datalist>
+              </div>
+            )}
+          </div>
           <div className="flex items-center gap-3">
             <input type="checkbox" id="detraccion" checked={nuevoProducto.detraccion} onChange={(e) => setNuevoProducto({...nuevoProducto, detraccion: e.target.checked})} className="w-4 h-4" />
             <label htmlFor="detraccion" className="text-sm text-gray-300">Aplica detraccion</label>
@@ -328,6 +367,12 @@ export default function Inventario() {
                 { label: 'Codigo OSCE', value: p.codigo_osce || '-' },
                 { label: 'Codigo de barras', value: p.codigo_barras || '-' },
                 { label: 'Detraccion', value: p.detraccion ? 'Si' : 'No' },
+                ...(p.es_lente ? [
+                  { label: 'Tipo de lente', value: p.tipo_lente || '-' },
+                  { label: 'Índice de refracción', value: p.indice_refraccion || '-' },
+                  { label: 'Grosor', value: p.grosor || '-' },
+                  { label: 'Tratamiento', value: p.tratamiento || '-' },
+                ] : []),
               ].map((item) => (
                 <div key={item.label} className="bg-gray-800 rounded-lg p-3">
                   <p className="text-xs text-gray-400 mb-1">{item.label}</p>
@@ -364,9 +409,9 @@ export default function Inventario() {
 
         <div className="p-4 md:p-8">
           <div className="flex gap-2 md:gap-3 mb-4 md:mb-6">
-            {['productos', 'categorias'].map((t) => (
+            {['productos', 'lentes', 'categorias'].map((t) => (
               <button key={t} onClick={() => setTab(t)} className={'px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm transition-all ' + (tab === t ? 'bg-blue-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800')}>
-                {t === 'productos' ? 'Productos' : 'Categorias'}
+                {t === 'productos' ? 'Productos' : t === 'lentes' ? '👓 Catálogo lentes' : 'Categorias'}
               </button>
             ))}
           </div>
@@ -498,6 +543,45 @@ export default function Inventario() {
               )}
             </div>
           )}
+
+          {tab === 'lentes' && (() => {
+            const lentes = productos.filter(p => p.es_lente)
+            const unicos = (k: string) => [...new Set(lentes.map(p => p[k]).filter((v: any) => v !== null && v !== undefined && v !== ''))].map(String).sort()
+            const visibles = lentes.filter(p =>
+              (!filtroLente.marca || p.linea_marca === filtroLente.marca) &&
+              (!filtroLente.tipo || p.tipo_lente === filtroLente.tipo) &&
+              (!filtroLente.indice || String(p.indice_refraccion) === filtroLente.indice) &&
+              (!filtroLente.tratamiento || (p.tratamiento || '').toLowerCase().includes(filtroLente.tratamiento.toLowerCase())))
+            const sel = 'bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-sm'
+            return (
+              <div>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-4">
+                  <select value={filtroLente.marca} onChange={e => setFiltroLente({...filtroLente, marca: e.target.value})} className={sel}><option value="">Todas las marcas</option>{unicos('linea_marca').map(x => <option key={x}>{x}</option>)}</select>
+                  <select value={filtroLente.tipo} onChange={e => setFiltroLente({...filtroLente, tipo: e.target.value})} className={sel}><option value="">Todos los tipos</option>{unicos('tipo_lente').map(x => <option key={x}>{x}</option>)}</select>
+                  <select value={filtroLente.indice} onChange={e => setFiltroLente({...filtroLente, indice: e.target.value})} className={sel}><option value="">Todos los índices</option>{unicos('indice_refraccion').map(x => <option key={x}>{x}</option>)}</select>
+                  <input placeholder="Tratamiento..." value={filtroLente.tratamiento} onChange={e => setFiltroLente({...filtroLente, tratamiento: e.target.value})} className={sel} />
+                </div>
+                {visibles.length === 0 ? (
+                  <p className="text-center text-gray-400 py-12 text-sm">{lentes.length === 0 ? 'Aún no hay lentes. Al crear o editar un producto marca "Es un lente / luna".' : 'Ningún lente coincide con los filtros.'}</p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    {visibles.map(p => (
+                      <button key={p.id} onClick={() => setProductoSeleccionado(p)} className="text-left bg-gray-900 border border-gray-800 hover:border-blue-500 rounded-xl p-4">
+                        <p className="font-medium text-sm">{p.nombre}</p>
+                        <p className="text-xs text-gray-400 mb-2">{p.linea_marca || 'Sin marca'} · {p.codigo}</p>
+                        <div className="flex flex-wrap gap-1 mb-2">
+                          {[p.tipo_lente, p.indice_refraccion && 'Índice ' + p.indice_refraccion, p.grosor, p.material, p.tratamiento].filter(Boolean).map((t: any, i: number) => (
+                            <span key={i} className="text-[11px] bg-gray-800 text-gray-300 px-2 py-0.5 rounded-full">{t}</span>
+                          ))}
+                        </div>
+                        <p className="text-sm"><span className="text-blue-400 font-bold">{soles(p.precio || 0)}</span> <span className="text-xs text-gray-500">· stock {p.stock || 0}</span></p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
 
           {tab === 'categorias' && (
             <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">

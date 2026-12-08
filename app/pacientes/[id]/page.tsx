@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import { supabase, getEmpresaId, getSedeId } from '../../../lib/supabase'
 import Sidebar from '../../../components/Sidebar'
+import PortalPacienteBoton from '../../../components/PortalPacienteBoton'
 
 const campoVacio = { esferico: '', cilindro: '', eje: '', av_cc: '', dip: '', altura: '' }
 
@@ -336,6 +337,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
             <span className="text-gray-600">/</span>
             <h2 className="text-sm md:text-lg font-semibold truncate">{paciente.nombres} {paciente.apellidos}</h2>
           </div>
+          <PortalPacienteBoton paciente={paciente} empresaId={empresaId} />
         </div>
 
         <div className="p-4 md:p-8">

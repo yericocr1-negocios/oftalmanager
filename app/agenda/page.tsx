@@ -4,6 +4,7 @@ import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
 import Sidebar from '../../components/Sidebar'
 
 const colores = {
+  solicitada: 'bg-purple-900 text-purple-300',
   confirmada: 'bg-green-900 text-green-400',
   programada: 'bg-blue-900 text-blue-400',
   en_atencion: 'bg-orange-900 text-orange-400',
@@ -130,9 +131,10 @@ export default function Agenda() {
         </div>
 
         <div className="p-4 md:p-8">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
             {[
               { label: 'Total', value: citas.length, color: 'text-white' },
+              { label: 'Solicitadas (portal)', value: citas.filter(c => c.estado === 'solicitada').length, color: 'text-purple-300' },
               { label: 'Confirmadas', value: citas.filter(c => c.estado === 'confirmada').length, color: 'text-green-400' },
               { label: 'En atencion', value: citas.filter(c => c.estado === 'en_atencion').length, color: 'text-orange-400' },
               { label: 'No vinieron', value: citas.filter(c => c.estado === 'no_vino').length, color: 'text-red-400' },
@@ -183,6 +185,7 @@ export default function Agenda() {
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
                       <select value={cita.estado} onChange={(e) => cambiarEstado(cita.id, e.target.value)} className={'text-xs px-2 py-1 rounded-full border-0 cursor-pointer ' + colores[cita.estado]}>
+                        <option value="solicitada">Solicitada (portal)</option>
                         <option value="programada">Programada</option>
                         <option value="confirmada">Confirmada</option>
                         <option value="en_atencion">En atencion</option>

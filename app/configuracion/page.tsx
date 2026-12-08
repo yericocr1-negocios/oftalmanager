@@ -2,6 +2,8 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import RecordatoriosPanel from '../../components/RecordatoriosPanel'
+import FacturacionPanel from '../../components/FacturacionPanel'
 
 const rolesDisponibles = ['admin', 'doctor', 'vendedor', 'recepcion']
 
@@ -210,9 +212,9 @@ export default function Configuracion() {
 
         <div className="p-4 md:p-6">
           <div className="flex gap-2 mb-6 overflow-x-auto pb-1 flex-wrap">
-            {['empresa','sedes','doctores','equipo','permisos'].map(t => (
+            {['empresa','sedes','doctores','equipo','permisos','recordatorios','facturacion'].map(t => (
               <button key={t} onClick={() => setTab(t)} className={'px-4 py-2 rounded-lg text-sm transition-all capitalize whitespace-nowrap ' + (tab === t ? 'bg-blue-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800')}>
-                {t === 'empresa' ? '🏢 Empresa' : t === 'sedes' ? '📍 Sedes' : t === 'doctores' ? '👨‍⚕️ Doctores' : t === 'equipo' ? '👥 Equipo' : '🔐 Permisos'}
+                {t === 'empresa' ? '🏢 Empresa' : t === 'sedes' ? '📍 Sedes' : t === 'doctores' ? '👨‍⚕️ Doctores' : t === 'equipo' ? '👥 Equipo' : t === 'permisos' ? '🔐 Permisos' : t === 'recordatorios' ? '🔔 Recordatorios' : '🧾 Facturación electrónica'}
               </button>
             ))}
           </div>
@@ -450,6 +452,9 @@ export default function Configuracion() {
               </div>
             </div>
           )}
+
+          {tab === 'recordatorios' && empresaId && <RecordatoriosPanel empresaId={empresaId} />}
+          {tab === 'facturacion' && empresaId && <FacturacionPanel empresaId={empresaId} />}
 
           {/* ── PERMISOS ── */}
           {tab === 'permisos' && (
