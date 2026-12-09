@@ -52,10 +52,19 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
     const pathname = window.location.pathname
 
-    // El dueño de la plataforma sin empresa propia solo usa el Panel Admin
-    if (!pathname.startsWith('/admin') && !(await getEmpresaId()) && (await isPlatformAdmin())) {
-      window.location.href = '/admin'
-      return
+    if (!(await getEmpresaId())) {
+      // El dueño de la plataforma sin empresa propia solo usa el Panel Admin
+      if (await isPlatformAdmin()) {
+        if (!pathname.startsWith('/admin')) { window.location.href = '/admin'; return }
+      } else {
+        // Cuenta pendiente de aprobación, desactivada o sin empresa: fuera
+        const { data: est } = await supabase.rpc('mi_estado_cuenta')
+        if (est?.estado && est.estado !== 'activo') {
+          await supabase.auth.signOut()
+          window.location.href = '/login?estado=' + est.estado
+          return
+        }
+      }
     }
 
     const moduloRequerido = Object.entries(ROUTE_MODULE_MAP).find(([route]) => pathname.startsWith(route))?.[1]

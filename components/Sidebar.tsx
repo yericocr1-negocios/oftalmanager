@@ -19,6 +19,7 @@ const menuCompleto = [
 ]
 
 const itemPanelAdmin = { icon: '🛡️', label: 'Panel Admin', href: '/admin', key: 'panel_admin', roles: [] as string[] }
+const itemEstadisticas = { icon: '📊', label: 'Estadísticas', href: '/admin/estadisticas', key: 'estadisticas_plataforma', roles: [] as string[] }
 
 export default function Sidebar({ menuAbierto = false, setMenuAbierto = null }: { menuAbierto?: boolean, setMenuAbierto?: any }) {
   const pathname = usePathname()
@@ -30,11 +31,11 @@ export default function Sidebar({ menuAbierto = false, setMenuAbierto = null }: 
 
   const cargarMenu = async () => {
     const dueno = await isPlatformAdmin()
-    const conPanel = (items: typeof menuCompleto) => dueno ? [...items, itemPanelAdmin] : items
+    const conPanel = (items: typeof menuCompleto) => dueno ? [...items, itemPanelAdmin, itemEstadisticas] : items
     const r = await getRol()
     setRol(r)
     const eid = await getEmpresaId()
-    if (!eid && dueno) { setMenu([itemPanelAdmin]); setNombreEmpresa('Dueño de la plataforma'); return }
+    if (!eid && dueno) { setMenu([itemPanelAdmin, itemEstadisticas]); setNombreEmpresa('Dueño de la plataforma'); return }
     if (eid) {
       const { data: emp } = await supabase.from('empresas').select('nombre, permisos').eq('id', eid).single()
       if (emp?.nombre) setNombreEmpresa(emp.nombre)
