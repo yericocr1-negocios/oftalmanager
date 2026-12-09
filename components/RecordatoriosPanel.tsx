@@ -93,6 +93,10 @@ export default function RecordatoriosPanel({ empresaId }: { empresaId: string })
             Activos (generación diaria)
           </label>
         </div>
+        <p className="text-xs text-gray-400">
+          Si están activos, el sistema los genera solo todos los días a las 7:00 a.m. (hora de Perú).
+          El botón &quot;Generar recordatorios ahora&quot; sirve para no esperar al día siguiente.
+        </p>
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="text-xs text-gray-400 mb-1 block">Avisar citas con cuántos días de anticipación</label>
