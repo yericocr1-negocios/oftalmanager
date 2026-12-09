@@ -1,6 +1,6 @@
 'use client'
 import { useState } from 'react'
-import { supabase } from '../../lib/supabase'
+import { supabase, isPlatformAdmin, getEmpresaId } from '../../lib/supabase'
 
 export default function Login() {
   const [email, setEmail] = useState('')
@@ -26,7 +26,10 @@ export default function Login() {
       }
 
       if (data.session) {
-        window.location.href = '/'
+        // El dueño de la plataforma sin empresa propia va directo al Panel Admin
+        const esDueno = await isPlatformAdmin()
+        const eid = esDueno ? await getEmpresaId() : 'x'
+        window.location.href = esDueno && !eid ? '/admin' : '/'
       }
     } catch (e) {
       setError('Error de conexion. Intenta de nuevo.')

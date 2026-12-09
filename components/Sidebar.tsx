@@ -1,7 +1,7 @@
 'use client'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { getRol, getEmpresaId, supabase } from '../lib/supabase'
+import { getRol, getEmpresaId, supabase, isPlatformAdmin } from '../lib/supabase'
 
 const menuCompleto = [
   { icon: '🏠', label: 'Dashboard', href: '/', key: 'dashboard', roles: ['admin','doctor','vendedor','recepcion'] },
@@ -18,6 +18,8 @@ const menuCompleto = [
   { icon: '⚙️', label: 'Config', href: '/configuracion', key: 'configuracion', roles: ['admin'] },
 ]
 
+const itemPanelAdmin = { icon: '🛡️', label: 'Panel Admin', href: '/admin', key: 'panel_admin', roles: [] as string[] }
+
 export default function Sidebar({ menuAbierto = false, setMenuAbierto = null }: { menuAbierto?: boolean, setMenuAbierto?: any }) {
   const pathname = usePathname()
   const [rol, setRol] = useState<string | null>(null)
@@ -27,19 +29,22 @@ export default function Sidebar({ menuAbierto = false, setMenuAbierto = null }: 
   useEffect(() => { cargarMenu() }, [])
 
   const cargarMenu = async () => {
+    const dueno = await isPlatformAdmin()
+    const conPanel = (items: typeof menuCompleto) => dueno ? [...items, itemPanelAdmin] : items
     const r = await getRol()
     setRol(r)
     const eid = await getEmpresaId()
+    if (!eid && dueno) { setMenu([itemPanelAdmin]); setNombreEmpresa('Dueño de la plataforma'); return }
     if (eid) {
       const { data: emp } = await supabase.from('empresas').select('nombre, permisos').eq('id', eid).single()
       if (emp?.nombre) setNombreEmpresa(emp.nombre)
       if (emp?.permisos && r && r !== 'admin' && emp.permisos[r]) {
         const permisosRol: string[] = emp.permisos[r]
-        setMenu(menuCompleto.filter(item => permisosRol.includes(item.key)))
+        setMenu(conPanel(menuCompleto.filter(item => permisosRol.includes(item.key))))
         return
       }
     }
-    if (r) setMenu(menuCompleto.filter(item => item.roles.includes(r)))
+    if (r) setMenu(conPanel(menuCompleto.filter(item => item.roles.includes(r))))
   }
 
   const cerrar = () => { if (setMenuAbierto) setMenuAbierto(false) }

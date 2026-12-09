@@ -1,6 +1,6 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { supabase, getEmpresaId, getRol } from '../lib/supabase'
+import { supabase, getEmpresaId, getRol, isPlatformAdmin } from '../lib/supabase'
 
 const ROUTE_MODULE_MAP: Record<string, string> = {
   '/pacientes': 'pacientes',
@@ -51,6 +51,13 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     }
 
     const pathname = window.location.pathname
+
+    // El dueño de la plataforma sin empresa propia solo usa el Panel Admin
+    if (!pathname.startsWith('/admin') && !(await getEmpresaId()) && (await isPlatformAdmin())) {
+      window.location.href = '/admin'
+      return
+    }
+
     const moduloRequerido = Object.entries(ROUTE_MODULE_MAP).find(([route]) => pathname.startsWith(route))?.[1]
 
     if (moduloRequerido) {
