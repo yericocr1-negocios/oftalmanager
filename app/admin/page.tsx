@@ -27,6 +27,11 @@ export default function Admin() {
   const [nuevoUsuario, setNuevoUsuario] = useState(usuarioVacio)
   const [resultadoUsuario, setResultadoUsuario] = useState<any>(null)
 
+  // Eliminar cliente: confirmación escribiendo el nombre exacto
+  const [eliminarPara, setEliminarPara] = useState<any>(null)
+  const [resumenEliminar, setResumenEliminar] = useState<any>(null)
+  const [confirmacion, setConfirmacion] = useState('')
+
   useEffect(() => { verificarAdmin() }, [])
 
   const verificarAdmin = async () => {
@@ -89,6 +94,23 @@ export default function Admin() {
     if (!r) return
     setResultadoUsuario({ ...nuevoUsuario, empresa: usuarioPara.nombre })
     setNuevoUsuario(usuarioVacio)
+    cargarClientes()
+  }
+
+  const abrirEliminar = async (c: any) => {
+    setEliminarPara(c); setConfirmacion(''); setResumenEliminar(null)
+    const { data } = await supabase.rpc('plataforma_resumen', { p_desde: null, p_hasta: null, p_empresa: c.id })
+    setResumenEliminar(data?.kpis || {})
+  }
+
+  const eliminarCliente = async () => {
+    if (confirmacion.trim() !== String(eliminarPara.nombre || '').trim()) { alert('El nombre no coincide'); return }
+    setOcupado('eliminar')
+    const r = await llamar('plataforma', { accion: 'eliminar', empresa_id: eliminarPara.id, confirmacion: confirmacion.trim() })
+    setOcupado('')
+    if (!r) return
+    alert(`"${eliminarPara.nombre}" y toda su información fueron eliminados. Cuentas de acceso borradas: ${r.resumen?.cuentas_borradas ?? 0}.`)
+    setEliminarPara(null)
     cargarClientes()
   }
 
@@ -210,6 +232,7 @@ export default function Admin() {
                           {c.activo ? 'Activo' : 'Inactivo'}
                         </span>
                         <button onClick={() => setUsuarioPara(c)} className="bg-gray-700 hover:bg-gray-600 text-white text-xs px-2 py-1 rounded-lg">+ Usuario</button>
+                        <button onClick={() => abrirEliminar(c)} className="bg-red-950 hover:bg-red-900 text-red-300 text-xs px-2 py-1 rounded-lg">Eliminar</button>
                       </div>
                     </div>
                   </div>
@@ -286,6 +309,44 @@ export default function Admin() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Modal: eliminar cliente */}
+      {eliminarPara && (
+        <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 border border-red-800 rounded-xl p-6 w-full max-w-lg max-h-screen overflow-y-auto">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-semibold text-red-300">Eliminar cliente</h3>
+              <button onClick={() => setEliminarPara(null)} className="text-gray-400 hover:text-white text-xl">✕</button>
+            </div>
+            <div className="bg-red-950 border border-red-800 rounded-xl p-4 text-sm text-red-200 space-y-2">
+              <p>Vas a eliminar <b>{eliminarPara.nombre}</b> y <b>TODA su información</b>. Esto <b>no se puede deshacer</b>.</p>
+              {!resumenEliminar ? <p className="text-red-300">Calculando qué se borrará...</p> : (
+                <ul className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-red-100">
+                  <li>Clientes: <b>{resumenEliminar.clientes ?? 0}</b></li>
+                  <li>Ventas: <b>{resumenEliminar.num_ventas ?? 0}</b></li>
+                  <li>Consultas: <b>{resumenEliminar.consultas ?? 0}</b></li>
+                  <li>Citas: <b>{resumenEliminar.citas ?? 0}</b></li>
+                  <li>Productos: <b>{resumenEliminar.productos ?? 0}</b></li>
+                  <li>Sedes: <b>{resumenEliminar.sedes ?? 0}</b></li>
+                  <li>Usuarios: <b>{eliminarPara.usuarios_empresas?.length ?? 0}</b> (se borran sus cuentas)</li>
+                  <li>Facturado: <b>S/ {Number(resumenEliminar.facturado || 0).toLocaleString('es-PE')}</b></li>
+                </ul>
+              )}
+              <p className="text-xs text-red-300">También se borran caja, cuotas, contabilidad, envíos, recordatorios, historias clínicas y configuración.</p>
+            </div>
+            <label className="text-xs text-gray-400 mt-4 mb-1 block">Para confirmar, escribe el nombre exacto: <b className="text-white">{eliminarPara.nombre}</b></label>
+            <input value={confirmacion} onChange={e => setConfirmacion(e.target.value)} autoComplete="off" className={inputClass} />
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setEliminarPara(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
+              <button onClick={eliminarCliente}
+                disabled={ocupado === 'eliminar' || confirmacion.trim() !== String(eliminarPara.nombre || '').trim()}
+                className="flex-1 bg-red-700 hover:bg-red-600 disabled:bg-gray-700 disabled:text-gray-400 text-white py-2 rounded-lg text-sm font-medium">
+                {ocupado === 'eliminar' ? 'Eliminando...' : 'Eliminar definitivamente'}
+              </button>
+            </div>
           </div>
         </div>
       )}
