@@ -4,6 +4,7 @@ import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
 import Sidebar from '../../components/Sidebar'
 import EscanerCodigo from '../../components/EscanerCodigo'
 import { buscarPorCodigo } from '../../lib/productos'
+import { igvIncluido } from '../../lib/igv'
 
 export default function VentasDiarias() {
   const [empresaId, setEmpresaId] = useState<string|null>(null)
@@ -182,7 +183,7 @@ export default function VentasDiarias() {
       cliente: nombreCliente,
       guia_factura: '',
       monto_venta: total,
-      impuesto: Math.round(total * 0.18 * 100) / 100,
+      impuesto: igvIncluido(total),
       comentarios: 'Venta diaria - ' + carrito.map((i: any) => i.nombre).join(', '),
       origen: 'venta_diaria',
       venta_id: ventaData.id,

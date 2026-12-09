@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
+import { igvIncluido } from '../../lib/igv'
 
 const statusCuotaColors: Record<string, string> = {
   verde: 'bg-green-600',
@@ -150,7 +151,7 @@ export default function Finanzas() {
         comentario: 'Egreso de caja',
         guia_factura: '',
         monto: nuevoMov.monto,
-        impuesto: Math.round(nuevoMov.monto * 0.18 * 100) / 100,
+        impuesto: igvIncluido(nuevoMov.monto),
         caja_id: cajaNueva?.id || null
       }])
     }
@@ -163,7 +164,7 @@ export default function Finanzas() {
         cliente: nombreCliente || '',
         guia_factura: '',
         monto_venta: nuevoMov.monto,
-        impuesto: Math.round(nuevoMov.monto * 0.18 * 100) / 100,
+        impuesto: igvIncluido(nuevoMov.monto),
         comentarios: nuevoMov.concepto || '',
         origen: 'caja',
         caja_id: cajaNueva?.id || null
@@ -263,7 +264,7 @@ export default function Finanzas() {
       comentario: `${nuevoPagar.tipo || 'Cuenta por pagar'} — Pagado: S/ ${nuevoPagar.pagado} | Pendiente: S/ ${pendiente}`,
       guia_factura: '',
       monto: nuevoPagar.total,
-      impuesto: Math.round(nuevoPagar.total * 0.18 * 100) / 100,
+      impuesto: igvIncluido(nuevoPagar.total),
     }])
 
     setPagar([data, ...pagar])

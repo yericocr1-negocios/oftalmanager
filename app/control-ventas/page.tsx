@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import { igvIncluido } from '../../lib/igv'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
@@ -115,7 +116,6 @@ export default function ControlVentas() {
 
     const precioUnitario = nueva.cantidad > 0 ? nueva.monto / nueva.cantidad : 0
     const margen = ((precioUnitario - (nueva.precio_costo || 0)) * (nueva.cantidad || 1)) - (nueva.envio || 0)
-    const impuesto = Math.round(nueva.monto * 0.18 * 100) / 100
     const clienteNombre = clienteNuevaSeleccionado
       ? clienteNuevaSeleccionado.nombres + ' ' + clienteNuevaSeleccionado.apellidos
       : nueva.cliente
@@ -427,8 +427,8 @@ export default function ControlVentas() {
                     <p className="text-blue-400 font-bold">S/ {previewPrecioUnit.toFixed(2)}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-400 mb-1">Impuesto 18%</p>
-                    <p className="text-yellow-400 font-bold">S/ {(nueva.monto * 0.18).toFixed(2)}</p>
+                    <p className="text-xs text-gray-400 mb-1">IGV 18% (incluido)</p>
+                    <p className="text-yellow-400 font-bold">S/ {igvIncluido(nueva.monto).toFixed(2)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Margen (auto)</p>
