@@ -3,6 +3,7 @@
 //  - crear_cliente  : solo dueño de la plataforma. Crea todo ya activo.
 //  - aprobar        : solo dueño. Activa la empresa y su usuario.
 //  - rechazar       : solo dueño. Borra la solicitud pendiente (empresa, sede, usuario).
+//  - eliminar       : solo dueño. Borra la empresa y TODA su información (exige escribir su nombre exacto).
 // Usa la clave de servicio que Supabase inyecta en el entorno (nunca llega al navegador).
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
@@ -110,7 +111,7 @@ Deno.serve(async (req) => {
   if (accion === 'crear_cliente') return responder(await crearEmpresa(true))
 
   const empresaId = texto(body.empresa_id, 40)
-  const { data: emp } = await admin.from('empresas').select('id, estado_aprobacion').eq('id', empresaId).maybeSingle()
+  const { data: emp } = await admin.from('empresas').select('id, nombre, estado_aprobacion').eq('id', empresaId).maybeSingle()
   if (!emp) return responder({ error: 'Empresa no encontrada.' })
 
   if (accion === 'aprobar') {
@@ -130,6 +131,16 @@ Deno.serve(async (req) => {
     if (error) return responder({ error: 'No se pudo borrar la solicitud: ' + error.message })
     for (const m of miembros || []) await admin.auth.admin.deleteUser(m.user_id)
     return responder({ ok: true })
+  }
+
+  if (accion === 'eliminar') {
+    // Confirmación obligatoria: el nombre exacto de la empresa
+    if (texto(body.confirmacion, 200) !== String(emp.nombre || '').trim()) {
+      return responder({ error: 'El nombre escrito no coincide. No se eliminó nada.' })
+    }
+    const { data, error } = await admin.rpc('eliminar_empresa_completa', { p_empresa: empresaId })
+    if (error) return responder({ error: 'No se pudo eliminar: ' + error.message })
+    return responder({ ok: true, resumen: data })
   }
 
   return responder({ error: 'Acción desconocida' })
