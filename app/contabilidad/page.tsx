@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
-import { igvIncluido, baseSinIgv } from '../../lib/igv'
+import { igvIncluido, baseSinIgv, desglosarCompra, igvDeCompra, baseDeCompra, OPCIONES_IGV, TipoIgv } from '../../lib/igv'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 const UIT = 5150
@@ -21,7 +21,7 @@ export default function Contabilidad() {
   const [compras, setCompras] = useState<any[]>([])
   const [mostrarCompra, setMostrarCompra] = useState(false)
   const [filtroCompras, setFiltroCompras] = useState({ empresa: '', fecha: '', producto: '', comentario: '', guia: '', monto: '' })
-  const [nuevaCompra, setNuevaCompra] = useState({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '' })
+  const [nuevaCompra, setNuevaCompra] = useState({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '', tipo_igv: 'incluido' as TipoIgv })
 
   // Renta
   const [filtroRentaMes, setFiltroRentaMes] = useState('todos')
@@ -63,14 +63,14 @@ export default function Contabilidad() {
 
   const guardarCompra = async () => {
     if (!nuevaCompra.fecha || !nuevaCompra.monto) { alert('Fecha y monto son obligatorios'); return }
-    const montoCompra = parseFloat(nuevaCompra.monto) || 0
-    const impuestoCompra = igvIncluido(montoCompra)
+    // En la base "monto" siempre es el total pagado (con IGV si corresponde)
+    const d = desglosarCompra(nuevaCompra.monto, nuevaCompra.tipo_igv)
     const { error } = await supabase.from('contabilidad_compras').insert([{
-      empresa_id: empresaId, ...nuevaCompra, monto: montoCompra, impuesto: impuestoCompra
+      empresa_id: empresaId, ...nuevaCompra, monto: d.total, impuesto: d.igv
     }])
     if (error) { alert('Error: ' + error.message); return }
     setMostrarCompra(false)
-    setNuevaCompra({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '' })
+    setNuevaCompra({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '', tipo_igv: 'incluido' })
     cargarDatos(empresaId)
   }
 
@@ -108,8 +108,10 @@ export default function Contabilidad() {
 
   const rentaPorMes = meses.map((mes, idx) => {
     const vMes = ventas.filter(v => v.mes === mes).reduce((s, v) => s + (v.monto || 0), 0)
-    const cMes = compras.filter(c => c.fecha && meses[parseInt(c.fecha.slice(5,7)) - 1] === mes).reduce((s, c) => s + (c.monto || 0), 0)
-    return { mes, ventas: vMes, compras: cMes, renta: baseSinIgv(vMes) - baseSinIgv(cMes) }
+    const comprasMes = compras.filter(c => c.fecha && meses[parseInt(c.fecha.slice(5,7)) - 1] === mes)
+    const cMes = comprasMes.reduce((s, c) => s + (c.monto || 0), 0)
+    const cMesBase = comprasMes.reduce((s, c) => s + baseDeCompra(c), 0)
+    return { mes, ventas: vMes, compras: cMes, renta: baseSinIgv(vMes) - cMesBase }
   }).filter(r => filtroRentaMes === 'todos' || r.mes === filtroRentaMes)
 
   const calcular = () => {
@@ -325,7 +327,11 @@ export default function Contabilidad() {
                         <td className={tdClass}>{c.comentario || '-'}</td>
                         <td className={tdClass}>{c.guia_factura || '-'}</td>
                         <td className={tdClass + ' text-red-400 font-bold'}>S/ {Number(c.monto||0).toFixed(2)}</td>
-                        <td className={tdClass + ' text-yellow-400'}>S/ {igvIncluido(c.monto).toFixed(2)}</td>
+                        <td className={tdClass + ' text-yellow-400'}>
+                          S/ {igvDeCompra(c).toFixed(2)}
+                          {c.tipo_igv === 'adicional' && <span className="block text-[10px] text-gray-500">sumado encima</span>}
+                          {c.tipo_igv === 'exonerado' && <span className="block text-[10px] text-gray-500">sin IGV</span>}
+                        </td>
                         <td className={tdClass}><button onClick={() => eliminarCompra(c.id)} className="text-red-400 hover:text-red-300 text-lg">🗑</button></td>
                       </tr>
                     ))}
@@ -334,7 +340,7 @@ export default function Contabilidad() {
                     <tr className="bg-gray-800 border-t border-gray-700">
                       <td colSpan={5} className="px-3 py-3 text-xs text-gray-400 font-bold uppercase">Totales</td>
                       <td className="px-3 py-3 text-sm font-bold text-red-400">S/ {totalCompras.toFixed(2)}</td>
-                      <td className="px-3 py-3 text-sm font-bold text-yellow-400">S/ {comprasFiltradas.reduce((s,c) => s+igvIncluido(c.monto),0).toFixed(2)}</td>
+                      <td className="px-3 py-3 text-sm font-bold text-yellow-400">S/ {comprasFiltradas.reduce((s,c) => s+igvDeCompra(c),0).toFixed(2)}</td>
                       <td></td>
                     </tr>
                   </tfoot>
@@ -511,6 +517,22 @@ export default function Contabilidad() {
                   <label className="text-xs text-gray-400 mb-1 block">Monto S/</label>
                   <input type="number" value={nuevaCompra.monto} onChange={e => setNuevaCompra({...nuevaCompra, monto: e.target.value})} className={inputClass} />
                 </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">IGV</label>
+                  <select value={nuevaCompra.tipo_igv} onChange={e => setNuevaCompra({...nuevaCompra, tipo_igv: e.target.value as TipoIgv})} className={inputClass}>
+                    {OPCIONES_IGV.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+                {Number(nuevaCompra.monto) > 0 && (() => {
+                  const d = desglosarCompra(nuevaCompra.monto, nuevaCompra.tipo_igv)
+                  return (
+                    <div className="col-span-2 bg-gray-800 rounded-lg px-3 py-2 text-xs text-gray-300 flex justify-between">
+                      <span>Base: S/ {d.base.toFixed(2)}</span>
+                      <span className="text-yellow-400">IGV: S/ {d.igv.toFixed(2)}</span>
+                      <span className="font-bold">Total a pagar: S/ {d.total.toFixed(2)}</span>
+                    </div>
+                  )
+                })()}
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Comentario</label>
                   <input type="text" value={nuevaCompra.comentario} onChange={e => setNuevaCompra({...nuevaCompra, comentario: e.target.value})} className={inputClass} />
