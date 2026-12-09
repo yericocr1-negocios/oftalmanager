@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
+import { igvIncluido, desglosarCompra, OPCIONES_IGV, TipoIgv } from '../../lib/igv'
 
 const statusCuotaColors: Record<string, string> = {
   verde: 'bg-green-600',
@@ -41,7 +42,7 @@ export default function Finanzas() {
   const [filtroCuotas, setFiltroCuotas] = useState({ cliente: '', estado: '' })
   const [filtroPagar, setFiltroPagar] = useState({ proveedor: '', estado: '' })
   const [nuevoMov, setNuevoMov] = useState({ cliente: '', concepto: '', metodo: 'efectivo', tipo: 'ingreso', monto: 0, fecha: new Date().toISOString().split('T')[0] })
-  const [nuevoPagar, setNuevoPagar] = useState({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente' })
+  const [nuevoPagar, setNuevoPagar] = useState({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente', tipo_igv: 'incluido' as TipoIgv })
   const [nuevaCuota, setNuevaCuota] = useState({ cliente_nombre: '', ciudad: '', numero_cuota: 1, monto: 0, color_estado: 'verde', monto_pagado: 0, fecha_pagado: '', sucursal: '', fecha_vencimiento: '' })
 
   useEffect(() => { iniciar() }, [])
@@ -65,7 +66,7 @@ export default function Finanzas() {
   const cargarDatos = async (eid: string|null, sid: string|null) => {
     setCargando(true)
     const cajaQuery = supabase.from('caja').select('*').order('fecha', { ascending: false }).limit(200)
-    if (sid) cajaQuery.eq('sede_id', sid)
+    if (eid) cajaQuery.eq('empresa_id', eid)
     const { data: cajaDatos } = await cajaQuery
     setMovimientos(cajaDatos || [])
 
@@ -130,10 +131,11 @@ export default function Finanzas() {
       : nuevoMov.cliente
 
     const { data: cajaNueva, error } = await supabase.from('caja').insert([{
-      sede_id: sedeId, tipo: nuevoMov.tipo,
+      empresa_id: empresaId, sede_id: sedeId, tipo: nuevoMov.tipo,
       concepto: nuevoMov.concepto,
       monto: nuevoMov.monto, metodo_pago: nuevoMov.metodo,
       cliente_nombre: nombreCliente,
+      paciente_id: clienteMovSeleccionado?.id || null,
       fecha: nuevoMov.fecha ? new Date(nuevoMov.fecha).toISOString() : new Date().toISOString(),
     }]).select().single()
 
@@ -149,7 +151,7 @@ export default function Finanzas() {
         comentario: 'Egreso de caja',
         guia_factura: '',
         monto: nuevoMov.monto,
-        impuesto: Math.round(nuevoMov.monto * 0.18 * 100) / 100,
+        impuesto: igvIncluido(nuevoMov.monto),
         caja_id: cajaNueva?.id || null
       }])
     }
@@ -162,7 +164,7 @@ export default function Finanzas() {
         cliente: nombreCliente || '',
         guia_factura: '',
         monto_venta: nuevoMov.monto,
-        impuesto: Math.round(nuevoMov.monto * 0.18 * 100) / 100,
+        impuesto: igvIncluido(nuevoMov.monto),
         comentarios: nuevoMov.concepto || '',
         origen: 'caja',
         caja_id: cajaNueva?.id || null
@@ -187,6 +189,7 @@ export default function Finanzas() {
 
     const { error } = await supabase.from('cuotas_pago').insert([{
       empresa_id: empresaId,
+      paciente_id: clienteCuotaSeleccionado?.id || null,
       cliente_nombre: nombreCliente,
       ciudad,
       numero_cuota: nuevaCuota.numero_cuota,
@@ -237,22 +240,41 @@ export default function Finanzas() {
 
   const guardarPagar = async () => {
     if (!nuevoPagar.proveedor) { alert('Ingresa el proveedor'); return }
+    // Si el proveedor cotizó sin IGV, lo que se debe es el total con el 18% sumado
+    const d = desglosarCompra(nuevoPagar.total, nuevoPagar.tipo_igv)
+    const pendiente = d.total - nuevoPagar.pagado
     const { data, error } = await supabase.from('cuentas_pagar').insert([{
       empresa_id: empresaId,
       proveedor: nuevoPagar.proveedor,
       tipo: nuevoPagar.tipo,
       fecha_venta: nuevoPagar.fecha_venta || null,
       producto: nuevoPagar.producto,
-      total: nuevoPagar.total,
+      total: d.total,
       pagado: nuevoPagar.pagado,
-      pendiente: nuevoPagar.total - nuevoPagar.pagado,
+      pendiente,
+      tipo_igv: nuevoPagar.tipo_igv,
       fecha_vencimiento: nuevoPagar.fecha_vencimiento || null,
       estado: nuevoPagar.estado,
     }]).select().single()
-    if (error) { alert('Error: ' + error.message); return }
+    if (error) { alert('Error al guardar cuenta por pagar: ' + error.message); return }
+
+    // Refleja automáticamente en Contabilidad > Compras
+    const { error: errCompra } = await supabase.from('contabilidad_compras').insert([{
+      empresa_id: empresaId,
+      empresa_proveedor: nuevoPagar.proveedor,
+      fecha: nuevoPagar.fecha_venta || nuevoPagar.fecha_vencimiento || new Date().toISOString().split('T')[0],
+      producto_servicio: nuevoPagar.producto || '',
+      comentario: `${nuevoPagar.tipo || 'Cuenta por pagar'} — Pagado: S/ ${nuevoPagar.pagado} | Pendiente: S/ ${pendiente}`,
+      guia_factura: '',
+      monto: d.total,
+      impuesto: d.igv,
+      tipo_igv: nuevoPagar.tipo_igv,
+    }])
+    if (errCompra) alert('La cuenta por pagar se guardó, pero no se pudo registrar en Contabilidad > Compras: ' + errCompra.message)
+
     setPagar([data, ...pagar])
     setMostrarPagar(false)
-    setNuevoPagar({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente' })
+    setNuevoPagar({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente', tipo_igv: 'incluido' })
   }
 
   const editarPagar = async (id: string, campo: string, valor: any) => {
@@ -803,7 +825,7 @@ export default function Finanzas() {
               </div>
               <div className="grid grid-cols-3 gap-4">
                 <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Total S/</label>
+                  <label className="text-xs text-gray-400 mb-1 block">{nuevoPagar.tipo_igv === 'adicional' ? 'Monto sin IGV S/' : 'Total S/'}</label>
                   <input type="number" value={nuevoPagar.total} onChange={(e) => setNuevoPagar({...nuevoPagar, total: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
                 <div>
@@ -820,6 +842,22 @@ export default function Finanzas() {
                   </select>
                 </div>
               </div>
+              <div>
+                <label className="text-xs text-gray-400 mb-1 block">IGV</label>
+                <select value={nuevoPagar.tipo_igv} onChange={(e) => setNuevoPagar({...nuevoPagar, tipo_igv: e.target.value as TipoIgv})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
+                  {OPCIONES_IGV.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </div>
+              {nuevoPagar.total > 0 && (() => {
+                const d = desglosarCompra(nuevoPagar.total, nuevoPagar.tipo_igv)
+                return (
+                  <div className="bg-gray-800 rounded-lg px-3 py-2 text-xs text-gray-300 flex justify-between">
+                    <span>Base: S/ {d.base.toFixed(2)}</span>
+                    <span className="text-yellow-400">IGV: S/ {d.igv.toFixed(2)}</span>
+                    <span className="font-bold">Total a pagar: S/ {d.total.toFixed(2)}</span>
+                  </div>
+                )
+              })()}
             </div>
             <div className="flex gap-3 mt-6">
               <button onClick={() => setMostrarPagar(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import { igvIncluido, baseSinIgv, desglosarCompra, igvDeCompra, baseDeCompra, OPCIONES_IGV, TipoIgv } from '../../lib/igv'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 const UIT = 5150
@@ -20,7 +21,7 @@ export default function Contabilidad() {
   const [compras, setCompras] = useState<any[]>([])
   const [mostrarCompra, setMostrarCompra] = useState(false)
   const [filtroCompras, setFiltroCompras] = useState({ empresa: '', fecha: '', producto: '', comentario: '', guia: '', monto: '' })
-  const [nuevaCompra, setNuevaCompra] = useState({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '' })
+  const [nuevaCompra, setNuevaCompra] = useState({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '', tipo_igv: 'incluido' as TipoIgv })
 
   // Renta
   const [filtroRentaMes, setFiltroRentaMes] = useState('todos')
@@ -29,6 +30,8 @@ export default function Contabilidad() {
   const [regimen, setRegimen] = useState('RMT')
   const [ventasImp, setVentasImp] = useState('')
   const [comprasImp, setComprasImp] = useState('')
+  const [tipoIgvVentasImp, setTipoIgvVentasImp] = useState<TipoIgv>('incluido')
+  const [tipoIgvComprasImp, setTipoIgvComprasImp] = useState<TipoIgv>('incluido')
   const [calculado, setCalculado] = useState<any>(null)
 
   useEffect(() => { iniciar() }, [])
@@ -62,14 +65,14 @@ export default function Contabilidad() {
 
   const guardarCompra = async () => {
     if (!nuevaCompra.fecha || !nuevaCompra.monto) { alert('Fecha y monto son obligatorios'); return }
-    const montoCompra = parseFloat(nuevaCompra.monto) || 0
-    const impuestoCompra = Math.round(montoCompra * 0.18 * 100) / 100
+    // En la base "monto" siempre es el total pagado (con IGV si corresponde)
+    const d = desglosarCompra(nuevaCompra.monto, nuevaCompra.tipo_igv)
     const { error } = await supabase.from('contabilidad_compras').insert([{
-      empresa_id: empresaId, ...nuevaCompra, monto: montoCompra, impuesto: impuestoCompra
+      empresa_id: empresaId, ...nuevaCompra, monto: d.total, impuesto: d.igv
     }])
     if (error) { alert('Error: ' + error.message); return }
     setMostrarCompra(false)
-    setNuevaCompra({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '' })
+    setNuevaCompra({ empresa_proveedor: '', fecha: '', producto_servicio: '', comentario: '', guia_factura: '', monto: '', tipo_igv: 'incluido' })
     cargarDatos(empresaId)
   }
 
@@ -102,51 +105,64 @@ export default function Contabilidad() {
   )
 
   const totalVentas = ventasFiltradas.reduce((s, v) => s + (v.monto || 0), 0)
-  const totalImpuesto = ventasFiltradas.reduce((s, v) => s + Math.round(v.monto * 0.18 * 100) / 100, 0)
+  const totalImpuesto = ventasFiltradas.reduce((s, v) => s + igvIncluido(v.monto), 0)
   const totalCompras = comprasFiltradas.reduce((s, c) => s + (c.monto || 0), 0)
 
   const rentaPorMes = meses.map((mes, idx) => {
     const vMes = ventas.filter(v => v.mes === mes).reduce((s, v) => s + (v.monto || 0), 0)
-    const cMes = compras.filter(c => c.fecha && meses[parseInt(c.fecha.slice(5,7)) - 1] === mes).reduce((s, c) => s + (c.monto || 0), 0)
-    return { mes, ventas: vMes, compras: cMes, renta: vMes - cMes }
+    const comprasMes = compras.filter(c => c.fecha && meses[parseInt(c.fecha.slice(5,7)) - 1] === mes)
+    const cMes = comprasMes.reduce((s, c) => s + (c.monto || 0), 0)
+    const cMesBase = comprasMes.reduce((s, c) => s + baseDeCompra(c), 0)
+    return { mes, ventas: vMes, compras: cMes, renta: baseSinIgv(vMes) - cMesBase }
   }).filter(r => filtroRentaMes === 'todos' || r.mes === filtroRentaMes)
 
   const calcular = () => {
-    const v = parseFloat(ventasImp) || 0
-    const c = parseFloat(comprasImp) || 0
-    const utilidad = v - c
+    // Cada monto se desglosa según su opción de IGV (incluido, sumado encima o sin IGV).
+    // El IGV sale de ahí y la renta se calcula sobre la base sin IGV.
+    const dv = desglosarCompra(ventasImp, tipoIgvVentasImp)
+    const dc = desglosarCompra(comprasImp, tipoIgvComprasImp)
+    const v = dv.total, c = dc.total
+    const vBase = dv.base, cBase = dc.base
+    const utilidad = vBase - cBase
     let resultado: any = { ventas: v, compras: c, utilidad, regimen }
     if (regimen === 'NRUS') {
       const cuota = v <= 5000 ? 20 : v <= 8000 ? 50 : 0
+      resultado = { ...resultado, utilidad: v - c }
       resultado = { ...resultado, cuota, totalImpuestos: cuota, igv: 0, renta: 0 }
     } else if (regimen === 'RER') {
-      const igvVentas = v * 0.18; const igvCompras = c * 0.18; const igv = igvVentas - igvCompras; const renta = v * 0.015
+      const igvVentas = dv.igv; const igvCompras = dc.igv; const igv = igvVentas - igvCompras; const renta = vBase * 0.015
       resultado = { ...resultado, igvVentas, igvCompras, igv, renta, totalImpuestos: igv + renta }
     } else if (regimen === 'RMT') {
-      const igvVentas = v * 0.18; const igvCompras = c * 0.18; const igv = igvVentas - igvCompras; const rentaMensual = v * 0.01
+      const igvVentas = dv.igv; const igvCompras = dc.igv; const igv = igvVentas - igvCompras; const rentaMensual = vBase * 0.01
       const limite15UIT = 15 * UIT
       const rentaAnual = utilidad * 12 <= limite15UIT ? utilidad * 12 * 0.10 : limite15UIT * 0.10 + (utilidad * 12 - limite15UIT) * 0.295
       resultado = { ...resultado, igvVentas, igvCompras, igv, rentaMensual, rentaAnual: rentaAnual / 12, totalImpuestos: igv + rentaMensual }
     } else if (regimen === 'RG') {
-      const igvVentas = v * 0.18; const igvCompras = c * 0.18; const igv = igvVentas - igvCompras; const renta = v * 0.015
+      const igvVentas = dv.igv; const igvCompras = dc.igv; const igv = igvVentas - igvCompras; const renta = vBase * 0.015
       const rentaAnual = utilidad * 12 * 0.295
       resultado = { ...resultado, igvVentas, igvCompras, igv, renta, rentaAnual: rentaAnual / 12, totalImpuestos: igv + renta }
     }
-    resultado.utilidadNeta = utilidad - (resultado.totalImpuestos || 0)
+    // El IGV no es gasto (ya está fuera de la utilidad sin IGV); solo se resta la renta / cuota
+    resultado.utilidadNeta = regimen === 'NRUS'
+      ? resultado.utilidad - (resultado.cuota || 0)
+      : utilidad - (resultado.renta || resultado.rentaMensual || 0)
     setCalculado(resultado)
   }
 
   const simular = () => {
-    const v = parseFloat(ventasImp) || 0
-    const c = parseFloat(comprasImp) || 0
+    const dv = desglosarCompra(ventasImp, tipoIgvVentasImp)
+    const dc = desglosarCompra(comprasImp, tipoIgvComprasImp)
+    const v = dv.total
+    const vBase = dv.base
+    const igvNeto = dv.igv - dc.igv
     const resultados = []
     const cuota = v <= 5000 ? 20 : v <= 8000 ? 50 : null
     if (cuota !== null) resultados.push({ regimen: 'NRUS', total: cuota, detalle: `Cuota fija: S/ ${cuota}` })
-    const igvRER = (v - c) * 0.18; const rentaRER = v * 0.015
+    const igvRER = igvNeto; const rentaRER = vBase * 0.015
     resultados.push({ regimen: 'RER', total: igvRER + rentaRER, detalle: `IGV: S/ ${igvRER.toFixed(2)} + Renta: S/ ${rentaRER.toFixed(2)}` })
-    const igvRMT = (v - c) * 0.18; const rentaRMT = v * 0.01
+    const igvRMT = igvNeto; const rentaRMT = vBase * 0.01
     resultados.push({ regimen: 'RMT', total: igvRMT + rentaRMT, detalle: `IGV: S/ ${igvRMT.toFixed(2)} + Renta: S/ ${rentaRMT.toFixed(2)}` })
-    const igvRG = (v - c) * 0.18; const rentaRG = v * 0.015
+    const igvRG = igvNeto; const rentaRG = vBase * 0.015
     resultados.push({ regimen: 'Régimen General', total: igvRG + rentaRG, detalle: `IGV: S/ ${igvRG.toFixed(2)} + Renta: S/ ${rentaRG.toFixed(2)}` })
     return resultados.sort((a, b) => a.total - b.total)
   }
@@ -211,7 +227,7 @@ export default function Contabilidad() {
                       <th className={thClass}>Ciudad</th>
                       <th className={thClass}>Vendedor</th>
                       <th className={thClass}>Monto</th>
-                      <th className={thClass}>Impuesto 18%</th>
+                      <th className={thClass}>IGV 18% (incluido)</th>
                       <th className={thClass}>Cantidad</th>
                       <th className={thClass}>Precio Unit.</th>
                       <th className={thClass}>Costo</th>
@@ -243,7 +259,7 @@ export default function Contabilidad() {
                         <td className={tdClass}>{v.ciudad || '-'}</td>
                         <td className={tdClass}>{v.vendedor || '-'}</td>
                         <td className={tdClass + ' text-green-400 font-bold'}>S/ {Number(v.monto||0).toFixed(2)}</td>
-                        <td className={tdClass + ' text-yellow-400'}>S/ {(Number(v.monto||0) * 0.18).toFixed(2)}</td>
+                        <td className={tdClass + ' text-yellow-400'}>S/ {igvIncluido(v.monto).toFixed(2)}</td>
                         <td className={tdClass + ' text-center'}>{v.cantidad || '-'}</td>
                         <td className={tdClass + ' text-blue-400'}>S/ {getPrecioUnitario(v).toFixed(2)}</td>
                         <td className={tdClass + ' text-orange-400'}>S/ {Number(v.precio_costo||0).toFixed(2)}</td>
@@ -299,7 +315,7 @@ export default function Contabilidad() {
                       <th className={thClass}>Comentario</th>
                       <th className={thClass}>Guía / Factura</th>
                       <th className={thClass}>Monto</th>
-                      <th className={thClass}>Impuesto 18%</th>
+                      <th className={thClass}>IGV 18% (incluido)</th>
                       <th className={thClass}>Eliminar</th>
                     </tr>
                   </thead>
@@ -316,7 +332,11 @@ export default function Contabilidad() {
                         <td className={tdClass}>{c.comentario || '-'}</td>
                         <td className={tdClass}>{c.guia_factura || '-'}</td>
                         <td className={tdClass + ' text-red-400 font-bold'}>S/ {Number(c.monto||0).toFixed(2)}</td>
-                        <td className={tdClass + ' text-yellow-400'}>S/ {Number(c.impuesto||(c.monto*0.18)||0).toFixed(2)}</td>
+                        <td className={tdClass + ' text-yellow-400'}>
+                          S/ {igvDeCompra(c).toFixed(2)}
+                          {c.tipo_igv === 'adicional' && <span className="block text-[10px] text-gray-500">sumado encima</span>}
+                          {c.tipo_igv === 'exonerado' && <span className="block text-[10px] text-gray-500">sin IGV</span>}
+                        </td>
                         <td className={tdClass}><button onClick={() => eliminarCompra(c.id)} className="text-red-400 hover:text-red-300 text-lg">🗑</button></td>
                       </tr>
                     ))}
@@ -325,7 +345,7 @@ export default function Contabilidad() {
                     <tr className="bg-gray-800 border-t border-gray-700">
                       <td colSpan={5} className="px-3 py-3 text-xs text-gray-400 font-bold uppercase">Totales</td>
                       <td className="px-3 py-3 text-sm font-bold text-red-400">S/ {totalCompras.toFixed(2)}</td>
-                      <td className="px-3 py-3 text-sm font-bold text-yellow-400">S/ {comprasFiltradas.reduce((s,c) => s+(c.impuesto||c.monto*0.18||0),0).toFixed(2)}</td>
+                      <td className="px-3 py-3 text-sm font-bold text-yellow-400">S/ {comprasFiltradas.reduce((s,c) => s+igvDeCompra(c),0).toFixed(2)}</td>
                       <td></td>
                     </tr>
                   </tfoot>
@@ -350,7 +370,7 @@ export default function Contabilidad() {
                       <th className={thClass}>Mes</th>
                       <th className={thClass}>Total Ventas</th>
                       <th className={thClass}>Total Compras</th>
-                      <th className={thClass}>Renta (Ventas - Compras)</th>
+                      <th className={thClass}>Renta (Ventas - Compras, sin IGV)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -387,10 +407,18 @@ export default function Contabilidad() {
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">Ventas del mes S/</label>
                     <input type="number" value={ventasImp} onChange={e => setVentasImp(e.target.value)} placeholder="0.00" className={inputClass} />
+                    <select value={tipoIgvVentasImp} onChange={e => { setTipoIgvVentasImp(e.target.value as TipoIgv); setCalculado(null) }} className={inputClass + ' mt-2 text-xs'}>
+                      {OPCIONES_IGV.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    {Number(ventasImp) > 0 && (() => { const d = desglosarCompra(ventasImp, tipoIgvVentasImp); return <p className="text-[11px] text-gray-400 mt-1">Base S/ {d.base.toFixed(2)} · IGV S/ {d.igv.toFixed(2)} · Total S/ {d.total.toFixed(2)}</p> })()}
                   </div>
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">Compras / Gastos S/</label>
                     <input type="number" value={comprasImp} onChange={e => setComprasImp(e.target.value)} placeholder="0.00" className={inputClass} />
+                    <select value={tipoIgvComprasImp} onChange={e => { setTipoIgvComprasImp(e.target.value as TipoIgv); setCalculado(null) }} className={inputClass + ' mt-2 text-xs'}>
+                      {OPCIONES_IGV.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                    {Number(comprasImp) > 0 && (() => { const d = desglosarCompra(comprasImp, tipoIgvComprasImp); return <p className="text-[11px] text-gray-400 mt-1">Base S/ {d.base.toFixed(2)} · IGV S/ {d.igv.toFixed(2)} · Total S/ {d.total.toFixed(2)}</p> })()}
                   </div>
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">Régimen tributario</label>
@@ -430,7 +458,7 @@ export default function Contabilidad() {
                     <h3 className="font-semibold mb-4">Detalle — {calculado.regimen}</h3>
                     <div className="space-y-3">
                       {calculado.regimen === 'NRUS' && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm text-gray-300">Cuota fija</span><span className="font-bold text-red-400">S/ {(calculado.cuota||0).toFixed(2)}</span></div>}
-                      {calculado.igvVentas !== undefined && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm text-gray-300">IGV ventas (18%)</span><span className="text-yellow-400">S/ {(calculado.igvVentas||0).toFixed(2)}</span></div>}
+                      {calculado.igvVentas !== undefined && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm text-gray-300">IGV incluido en ventas (18%)</span><span className="text-yellow-400">S/ {(calculado.igvVentas||0).toFixed(2)}</span></div>}
                       {calculado.igvCompras !== undefined && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm text-gray-300">IGV compras — crédito fiscal</span><span className="text-green-400">- S/ {(calculado.igvCompras||0).toFixed(2)}</span></div>}
                       {calculado.igv !== undefined && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm font-medium">IGV a pagar</span><span className="font-bold text-red-400">S/ {(calculado.igv||0).toFixed(2)}</span></div>}
                       {(calculado.renta || calculado.rentaMensual) && <div className="flex justify-between border-b border-gray-800 pb-3"><span className="text-sm text-gray-300">Renta mensual ({calculado.regimen==='RMT'?'1%':'1.5%'})</span><span className="text-red-400">S/ {(calculado.renta||calculado.rentaMensual||0).toFixed(2)}</span></div>}
@@ -502,6 +530,22 @@ export default function Contabilidad() {
                   <label className="text-xs text-gray-400 mb-1 block">Monto S/</label>
                   <input type="number" value={nuevaCompra.monto} onChange={e => setNuevaCompra({...nuevaCompra, monto: e.target.value})} className={inputClass} />
                 </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">IGV</label>
+                  <select value={nuevaCompra.tipo_igv} onChange={e => setNuevaCompra({...nuevaCompra, tipo_igv: e.target.value as TipoIgv})} className={inputClass}>
+                    {OPCIONES_IGV.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </div>
+                {Number(nuevaCompra.monto) > 0 && (() => {
+                  const d = desglosarCompra(nuevaCompra.monto, nuevaCompra.tipo_igv)
+                  return (
+                    <div className="col-span-2 bg-gray-800 rounded-lg px-3 py-2 text-xs text-gray-300 flex justify-between">
+                      <span>Base: S/ {d.base.toFixed(2)}</span>
+                      <span className="text-yellow-400">IGV: S/ {d.igv.toFixed(2)}</span>
+                      <span className="font-bold">Total a pagar: S/ {d.total.toFixed(2)}</span>
+                    </div>
+                  )
+                })()}
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Comentario</label>
                   <input type="text" value={nuevaCompra.comentario} onChange={e => setNuevaCompra({...nuevaCompra, comentario: e.target.value})} className={inputClass} />

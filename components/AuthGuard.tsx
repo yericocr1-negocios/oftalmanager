@@ -1,6 +1,28 @@
 'use client'
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import { supabase, getEmpresaId, getRol } from '../lib/supabase'
+
+const ROUTE_MODULE_MAP: Record<string, string> = {
+  '/pacientes': 'pacientes',
+  '/agenda': 'agenda',
+  '/ventas': 'ventas',
+  '/venta-especializada': 'venta_especializada',
+  '/control-ventas': 'control_ventas',
+  '/inventario': 'inventario',
+  '/finanzas': 'finanzas',
+  '/reportes': 'reportes',
+  '/contabilidad': 'contabilidad',
+  '/envios': 'envios',
+  '/tributario': 'tributario',
+  '/configuracion': 'configuracion',
+}
+
+const PERMISOS_DEFAULT: Record<string, string[]> = {
+  admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','inventario','finanzas','reportes','contabilidad','envios','tributario','configuracion'],
+  doctor: ['dashboard','pacientes','agenda'],
+  vendedor: ['dashboard','pacientes','ventas','venta_especializada','control_ventas','inventario'],
+  recepcion: ['dashboard','pacientes','agenda'],
+}
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
   const [verificando, setVerificando] = useState(true)
@@ -27,6 +49,28 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       window.location.href = '/login'
       return
     }
+
+    const pathname = window.location.pathname
+    const moduloRequerido = Object.entries(ROUTE_MODULE_MAP).find(([route]) => pathname.startsWith(route))?.[1]
+
+    if (moduloRequerido) {
+      // El dueño (admin) siempre tiene acceso a todos los módulos de su empresa
+      const rol = await getRol()
+      const eid = await getEmpresaId()
+
+      let permisosRol = PERMISOS_DEFAULT[rol || 'vendedor'] || PERMISOS_DEFAULT.vendedor
+
+      if (eid) {
+        const { data: emp } = await supabase.from('empresas').select('permisos').eq('id', eid).single()
+        if (emp?.permisos?.[rol as string]) permisosRol = emp.permisos[rol as string]
+      }
+
+      if (rol !== 'admin' && !permisosRol.includes(moduloRequerido)) {
+        window.location.href = '/'
+        return
+      }
+    }
+
     setAutenticado(true)
     setVerificando(false)
   }

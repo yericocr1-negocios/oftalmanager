@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import { igvIncluido } from '../../lib/igv'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
@@ -115,7 +116,6 @@ export default function ControlVentas() {
 
     const precioUnitario = nueva.cantidad > 0 ? nueva.monto / nueva.cantidad : 0
     const margen = ((precioUnitario - (nueva.precio_costo || 0)) * (nueva.cantidad || 1)) - (nueva.envio || 0)
-    const impuesto = Math.round(nueva.monto * 0.18 * 100) / 100
     const clienteNombre = clienteNuevaSeleccionado
       ? clienteNuevaSeleccionado.nombres + ' ' + clienteNuevaSeleccionado.apellidos
       : nueva.cliente
@@ -146,32 +146,8 @@ export default function ControlVentas() {
 
     if (error) { alert('Error: ' + error.message); return }
 
-    // Registrar en contabilidad ventas automáticamente
-    await supabase.from('contabilidad_ventas').insert([{
-      empresa_id: empresaId,
-      mes: nueva.mes,
-      cliente: clienteNombre,
-      ruc_dni: nueva.ruc_dni,
-      ciudad: nueva.ciudad,
-      vendedor: nueva.vendedor,
-      monto_venta: nueva.monto,
-      impuesto,
-      cantidad: nueva.cantidad,
-      precio_unitario: precioUnitario,
-      precio_costo: nueva.precio_costo || 0,
-      margen,
-      facturado_por: nueva.facturado_por,
-      fecha: nueva.fecha_venta || new Date().toISOString().split('T')[0],
-      guia_factura: nueva.guia_factura,
-      comentarios: nueva.comentarios,
-      tipo_pago: nueva.tipo_pago,
-      num_cuotas: nueva.num_cuotas,
-      fechas_pago: nueva.fechas_pago,
-      status: nueva.status,
-      origen: 'venta_especializada',
-      venta_especializada_id: data.id
-    }])
-
+    // ventas_especializadas es la única fuente de verdad:
+    // Contabilidad > Ventas ya lee de esta misma tabla, no hay doble escritura.
     setVentas([data, ...ventas])
     setMostrarNueva(false)
     setClienteNuevaSeleccionado(null)
@@ -451,8 +427,8 @@ export default function ControlVentas() {
                     <p className="text-blue-400 font-bold">S/ {previewPrecioUnit.toFixed(2)}</p>
                   </div>
                   <div>
-                    <p className="text-xs text-gray-400 mb-1">Impuesto 18%</p>
-                    <p className="text-yellow-400 font-bold">S/ {(nueva.monto * 0.18).toFixed(2)}</p>
+                    <p className="text-xs text-gray-400 mb-1">IGV 18% (incluido)</p>
+                    <p className="text-yellow-400 font-bold">S/ {igvIncluido(nueva.monto).toFixed(2)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Margen (auto)</p>
