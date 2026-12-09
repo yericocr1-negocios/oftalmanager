@@ -35,7 +35,9 @@ export default function VentaEspecializada() {
 
   const [clienteSel, setClienteSel] = useState<any>(null)
   const [busquedaCliente, setBusquedaCliente] = useState('')
-  const [mostrarClientes, setMostrarClientes] = useState(false)
+  // Cliente: elegir uno ya registrado o escribir los datos a mano
+  const [modoCliente, setModoCliente] = useState<'registrado'|'manual'>('registrado')
+  const [guardarComoCliente, setGuardarComoCliente] = useState(true)
   const [cab, setCab] = useState({ ...CABECERA_VACIA })
   const [lineas, setLineas] = useState<Linea[]>([])
   const [busquedaProd, setBusquedaProd] = useState('')
@@ -79,16 +81,17 @@ export default function VentaEspecializada() {
 
   // ---------- Cliente ----------
   const clientesFiltrados = clientes.filter(c => {
-    const t = busquedaCliente.toLowerCase()
+    const t = busquedaCliente.toLowerCase().trim()
+    if (!t) return true
     return (`${c.nombres || ''} ${c.apellidos || ''}`).toLowerCase().includes(t) ||
       (c.nombre_optica || '').toLowerCase().includes(t) ||
-      (c.dni || '').includes(busquedaCliente) || (c.ruc || '').includes(busquedaCliente)
-  }).slice(0, 8)
+      (c.dni || '').includes(busquedaCliente.trim()) || (c.ruc || '').includes(busquedaCliente.trim()) ||
+      (c.ciudad || '').toLowerCase().includes(t)
+  }).slice(0, 50)
 
   const elegirCliente = (c: any) => {
     setClienteSel(c)
     setBusquedaCliente('')
-    setMostrarClientes(false)
     setCab(prev => ({
       ...prev,
       cliente: `${c.nombres || ''} ${c.apellidos || ''}`.trim(),
@@ -163,8 +166,16 @@ export default function VentaEspecializada() {
     return 'GE-' + String((count || 0) + 1).padStart(6, '0')
   }
 
+  const cambiarModoCliente = (modo: 'registrado'|'manual') => {
+    setModoCliente(modo)
+    setClienteSel(null)
+    setBusquedaCliente('')
+    setCab(prev => ({ ...prev, cliente: '', ruc_dni: '', direccion: '', nombre_optica: '', encargado: '', ciudad: '' }))
+  }
+
   const validar = () => {
     if (!empresaId) return 'No se encontró la empresa'
+    if (modoCliente === 'registrado' && !clienteSel) return 'Elige un cliente de la lista, o usa "Escribir datos" para llenarlo a mano'
     if (!cab.cliente.trim()) return 'Elige o escribe el cliente'
     if (!cab.vendedor) return 'Elige el vendedor'
     if (!cab.fecha_venta) return 'Elige la fecha'
@@ -193,12 +204,34 @@ export default function VentaEspecializada() {
     }
 
     setGuardando(true)
+
+    // Modo manual + "guardar en Clientes": se crea el cliente para que la venta quede en su historial
+    let pacienteId: string|null = clienteSel ? clienteSel.id : null
+    if (modoCliente === 'manual' && guardarComoCliente) {
+      const doc = cab.ruc_dni.replace(/\s/g, '')
+      const { data: nuevoCli, error: errCli } = await supabase.from('pacientes').insert([{
+        empresa_id: empresaId,
+        nombres: cab.cliente.trim(), apellidos: '',
+        ruc: doc.length === 11 ? doc : null,
+        dni: doc.length === 11 ? null : (doc || null),
+        nombre_optica: cab.nombre_optica || null, encargado: cab.encargado || null,
+        direccion: cab.direccion || null, ciudad: cab.ciudad || null, status: 'verde',
+      }]).select().single()
+      if (errCli) {
+        setGuardando(false)
+        alert('No se pudo guardar el cliente nuevo: ' + errCli.message + '\n\nPuedes desmarcar "Guardar también en Clientes" para registrar solo la venta.')
+        return
+      }
+      pacienteId = nuevoCli.id
+      setClientes(prev => [...prev, nuevoCli])
+    }
+
     const guia = cab.guia_factura.trim() || await siguienteNumeroGuia()
     const fecha = cab.fecha_venta
     const venta: any = {
       empresa_id: empresaId,
       sede_id: sedeId,
-      paciente_id: clienteSel ? clienteSel.id : null,
+      paciente_id: pacienteId,
       mes: meses[new Date(fecha + 'T12:00:00').getMonth()],
       cliente: cab.cliente.trim(),
       ruc_dni: cab.ruc_dni, ciudad: cab.ciudad, direccion: cab.direccion,
@@ -279,6 +312,9 @@ export default function VentaEspecializada() {
   const nuevaVenta = () => {
     setVentaGuardada(null)
     setClienteSel(null)
+    setModoCliente('registrado')
+    setGuardarComoCliente(true)
+    setBusquedaCliente('')
     setCab({ ...CABECERA_VACIA, fecha_venta: hoyISO(), facturado_por: empresa?.nombre || '' })
     setLineas([])
     setDescuento({ tipo: 'pct', valor: 0 })
@@ -364,31 +400,59 @@ export default function VentaEspecializada() {
           <div className="p-4 md:p-8 space-y-4">
             {/* Cliente, vendedor, fecha */}
             <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
-              <h3 className="text-sm font-semibold mb-4">Cliente</h3>
-              <div className="relative mb-4">
-                <input type="text" placeholder="Buscar cliente por nombre, óptica, RUC o DNI..." value={busquedaCliente}
-                  onChange={(e) => { setBusquedaCliente(e.target.value); setMostrarClientes(true) }}
-                  onFocus={() => setMostrarClientes(true)} className={inputClass} />
-                {mostrarClientes && busquedaCliente && (
-                  <div className="absolute top-full left-0 right-0 bg-gray-800 border border-gray-700 rounded-lg mt-1 z-20 max-h-64 overflow-auto">
-                    {clientesFiltrados.map(c => (
-                      <button key={c.id} onClick={() => elegirCliente(c)} className="w-full text-left px-3 py-2 hover:bg-gray-700 text-sm">
-                        <p>{c.nombres} {c.apellidos} {c.nombre_optica ? <span className="text-gray-400">· {c.nombre_optica}</span> : null}</p>
-                        <p className="text-xs text-gray-400">{c.ruc || c.dni || 'Sin RUC/DNI'} · {c.ciudad || '-'}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <h3 className="text-sm font-semibold">Cliente</h3>
+                <div className="flex bg-gray-800 rounded-lg p-1">
+                  <button onClick={() => cambiarModoCliente('registrado')} className={'px-3 py-1.5 rounded-md text-xs ' + (modoCliente === 'registrado' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white')}>👤 Cliente registrado</button>
+                  <button onClick={() => cambiarModoCliente('manual')} className={'px-3 py-1.5 rounded-md text-xs ' + (modoCliente === 'manual' ? 'bg-blue-600 text-white' : 'text-gray-400 hover:text-white')}>✍️ Escribir datos</button>
+                </div>
+              </div>
+
+              {modoCliente === 'registrado' && !clienteSel && (
+                <div className="mb-4">
+                  <input type="text" autoFocus placeholder="Buscar por nombre, óptica, RUC, DNI o ciudad..." value={busquedaCliente}
+                    onChange={(e) => setBusquedaCliente(e.target.value)} className={inputClass} />
+                  <div className="mt-2 border border-gray-800 rounded-lg max-h-72 overflow-auto divide-y divide-gray-800">
+                    {clientes.length === 0 ? (
+                      <div className="p-4 text-center text-sm text-gray-400">
+                        Aún no tienes clientes registrados.
+                        <button onClick={() => cambiarModoCliente('manual')} className="block mx-auto mt-2 text-blue-400 hover:text-blue-300 text-xs">✍️ Escribir los datos del cliente</button>
+                      </div>
+                    ) : clientesFiltrados.length === 0 ? (
+                      <div className="p-4 text-center text-sm text-gray-400">
+                        Ningún cliente coincide con “{busquedaCliente}”.
+                        <button onClick={() => { const t = busquedaCliente; cambiarModoCliente('manual'); setCab(prev => ({ ...prev, cliente: t })) }} className="block mx-auto mt-2 text-blue-400 hover:text-blue-300 text-xs">✍️ Escribir los datos a mano</button>
+                      </div>
+                    ) : clientesFiltrados.map(c => (
+                      <button key={c.id} onClick={() => elegirCliente(c)} className="w-full text-left px-3 py-2 hover:bg-gray-800 text-sm flex justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block truncate">{c.nombres} {c.apellidos} {c.nombre_optica ? <span className="text-gray-400">· {c.nombre_optica}</span> : null}</span>
+                          <span className="block text-xs text-gray-500">{c.ruc || c.dni || 'Sin RUC/DNI'} · {c.ciudad || '-'}</span>
+                        </span>
+                        <span className="text-xs text-blue-400 flex-shrink-0 self-center">Elegir</span>
                       </button>
                     ))}
-                    {clientesFiltrados.length === 0 && <p className="px-3 py-2 text-xs text-gray-400">Sin resultados. Puedes llenar los datos a mano abajo.</p>}
                   </div>
-                )}
-              </div>
-              {clienteSel && (
-                <div className="mb-4 bg-blue-900/50 rounded-lg px-3 py-2 flex justify-between items-center">
-                  <p className="text-xs text-blue-300">Cliente registrado: {clienteSel.nombres} {clienteSel.apellidos} (la venta quedará en su historial)</p>
-                  <button onClick={() => setClienteSel(null)} className="text-blue-300 text-xs">Quitar</button>
+                  {clientes.length > 0 && <p className="text-[11px] text-gray-500 mt-1">{clientes.length} clientes registrados{clientesFiltrados.length === 50 ? ' · mostrando 50, escribe para filtrar' : ''}</p>}
                 </div>
               )}
+
+              {modoCliente === 'registrado' && clienteSel && (
+                <div className="mb-4 bg-blue-900/40 border border-blue-800 rounded-lg px-3 py-2 flex justify-between items-center gap-3">
+                  <p className="text-xs text-blue-200">✓ Cliente registrado: <b>{clienteSel.nombres} {clienteSel.apellidos}</b>{clienteSel.nombre_optica ? ' · ' + clienteSel.nombre_optica : ''} — la venta quedará en su historial. Puedes corregir los datos de abajo solo para esta guía.</p>
+                  <button onClick={() => cambiarModoCliente('registrado')} className="text-blue-300 hover:text-white text-xs whitespace-nowrap">Cambiar cliente</button>
+                </div>
+              )}
+
+              {modoCliente === 'manual' && (
+                <label className="mb-4 flex items-center gap-2 text-xs text-gray-300 bg-gray-800 rounded-lg px-3 py-2">
+                  <input type="checkbox" checked={guardarComoCliente} onChange={(e) => setGuardarComoCliente(e.target.checked)} className="w-4 h-4" />
+                  Guardar también en Clientes (así la venta aparece en su historial y la próxima vez lo eliges de la lista)
+                </label>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {([
+                {(modoCliente === 'manual' || clienteSel) && ([
                   ['cliente', 'Nombre / Razón social *'], ['ruc_dni', 'RUC / DNI'], ['nombre_optica', 'Nombre de óptica'],
                   ['encargado', 'Persona a cargo'], ['direccion', 'Dirección'], ['ciudad', 'Ciudad'],
                 ] as const).map(([k, label]) => (
