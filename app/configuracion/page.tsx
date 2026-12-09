@@ -81,7 +81,7 @@ export default function Configuracion() {
 
     const { data: usuariosData } = await supabase
       .from('usuarios_empresas')
-      .select('*, auth_user:user_id(email)')
+      .select('*')
       .eq('empresa_id', eid)
     setUsuarios(usuariosData || [])
 
@@ -158,16 +158,32 @@ export default function Configuracion() {
     iniciar()
   }
 
-  const generarSQLMiembro = () => {
+  const [creandoMiembro, setCreandoMiembro] = useState(false)
+
+  // Crea la cuenta del colaborador (Edge Function "colaboradores": solo admins de la empresa)
+  const crearMiembro = async () => {
     if (!nuevoMiembro.email || !nuevoMiembro.nombres) { alert('Email y nombres son obligatorios'); return }
+    if ((nuevoMiembro.password || '').length < 6) { alert('La contraseña debe tener al menos 6 caracteres'); return }
+    setCreandoMiembro(true)
+    const { data, error } = await supabase.functions.invoke('colaboradores', {
+      body: { accion: 'crear', empresa_id: empresaId, ...nuevoMiembro },
+    })
+    setCreandoMiembro(false)
+    if (error || data?.error) { alert(data?.error || 'No se pudo crear el colaborador. Intenta de nuevo.'); return }
     setResultadoMiembro({ ...nuevoMiembro })
     setNuevoMiembro({ email: '', password: '', nombres: '', apellidos: '', rol: 'vendedor', telefono: '', dni: '', sede_id: '' })
+    iniciar()
   }
 
-  const copiarSQLMiembro = (r: any) => {
-    const sql = `-- 1. Ir a Supabase → Authentication → Users → Add user\n-- Email: ${r.email}\n-- Password: ${r.password || 'DEFINE_UNA_CONTRASENA'}\n\n-- 2. Ejecutar en SQL Editor:\nINSERT INTO usuarios_empresas (user_id, empresa_id, rol, nombres, apellidos, telefono, dni, sede_id, activo)\nSELECT id, '${empresaId}', '${r.rol}', '${r.nombres}', '${r.apellidos || ''}', '${r.telefono || ''}', '${r.dni || ''}', ${r.sede_id ? `'${r.sede_id}'` : 'NULL'}, true\nFROM auth.users WHERE email = '${r.email}'\nON CONFLICT DO NOTHING;`
-    navigator.clipboard.writeText(sql)
-    alert('SQL copiado al portapapeles')
+  const cambiarPasswordMiembro = async (u: any) => {
+    const nueva = prompt(`Nueva contraseña para ${u.nombres || u.email || 'este usuario'} (mínimo 6 caracteres):`)
+    if (nueva === null) return
+    if (nueva.length < 6) { alert('La contraseña debe tener al menos 6 caracteres'); return }
+    const { data, error } = await supabase.functions.invoke('colaboradores', {
+      body: { accion: 'password', empresa_id: empresaId, user_id: u.user_id, password: nueva },
+    })
+    if (error || data?.error) { alert(data?.error || 'No se pudo cambiar la contraseña.'); return }
+    alert('Contraseña actualizada. Entrégasela al colaborador.')
   }
 
   const togglePermiso = (rol: string, modulo: string) => {
@@ -374,7 +390,7 @@ export default function Configuracion() {
             <div className="space-y-4">
               <div className="bg-yellow-900 border border-yellow-700 rounded-xl p-4">
                 <p className="text-yellow-400 text-sm font-medium mb-1">📋 Para agregar nuevos miembros</p>
-                <p className="text-yellow-300 text-xs">Click en "+ Miembro" → llena los datos → copia el SQL → ve a Supabase Authentication → crea el usuario → ejecuta el SQL en SQL Editor.</p>
+                <p className="text-yellow-300 text-xs">Click en "+ Miembro" → llena nombres, correo, contraseña y rol → "Crear colaborador". Entrégale su correo y contraseña: al iniciar sesión solo verá las secciones de su rol.</p>
               </div>
               <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
                 <div className="px-6 py-4 border-b border-gray-800">
@@ -419,10 +435,10 @@ export default function Configuracion() {
                               </div>
                               <div className="min-w-0">
                                 <p className="text-sm font-medium truncate">
-                                  {(u.nombres || u.apellidos) ? `${u.nombres || ''} ${u.apellidos || ''}`.trim() : (u.auth_user?.email || u.user_id)}
+                                  {(u.nombres || u.apellidos) ? `${u.nombres || ''} ${u.apellidos || ''}`.trim() : (u.email || u.user_id)}
                                 </p>
                                 <p className="text-xs text-gray-400 truncate">
-                                  {u.auth_user?.email || ''}{u.telefono ? ` • ${u.telefono}` : ''}{u.dni ? ` • DNI: ${u.dni}` : ''}
+                                  {u.email || ''}{u.telefono ? ` • ${u.telefono}` : ''}{u.dni ? ` • DNI: ${u.dni}` : ''}
                                 </p>
                                 <p className="text-xs text-gray-500">{sedes.find(s => s.id === u.sede_id)?.nombre || 'Sin sede asignada'}</p>
                               </div>
@@ -442,6 +458,7 @@ export default function Configuracion() {
                                 {u.activo ? 'Activo' : 'Inactivo'}
                               </button>
                               <button onClick={() => iniciarEditarMiembro(u)} className="text-blue-400 hover:text-blue-300 text-xs">Editar</button>
+                              <button onClick={() => cambiarPasswordMiembro(u)} className="text-yellow-400 hover:text-yellow-300 text-xs">Contraseña</button>
                             </div>
                           </div>
                         )}
@@ -615,20 +632,16 @@ export default function Configuracion() {
             {resultadoMiembro ? (
               <div className="space-y-4">
                 <div className="bg-green-900 border border-green-700 rounded-xl p-4">
-                  <p className="text-green-400 font-semibold mb-2">✅ Datos listos</p>
+                  <p className="text-green-400 font-semibold mb-2">✅ Colaborador creado</p>
                   <p className="text-sm text-green-300">{resultadoMiembro.nombres} {resultadoMiembro.apellidos} — {resultadoMiembro.rol}</p>
                 </div>
-                <div className="bg-blue-900 border border-blue-700 rounded-xl p-4">
-                  <p className="text-blue-400 font-semibold mb-2">📋 Pasos siguientes:</p>
-                  <p className="text-blue-300 text-xs">1. Ve a Supabase → Authentication → Users → Add user</p>
-                  <p className="text-blue-300 text-xs">2. Email: <span className="font-bold">{resultadoMiembro.email}</span></p>
-                  <p className="text-blue-300 text-xs">3. Password: <span className="font-bold">{resultadoMiembro.password || 'el que definas'}</span></p>
-                  <p className="text-blue-300 text-xs mt-2">4. Copia y ejecuta el SQL de abajo en SQL Editor</p>
+                <div className="bg-blue-900 border border-blue-700 rounded-xl p-4 space-y-1">
+                  <p className="text-blue-400 font-semibold mb-2">Entrégale estos datos para que inicie sesión:</p>
+                  <p className="text-blue-300 text-sm">Página: <span className="font-bold">{typeof window !== 'undefined' ? window.location.origin : ''}/login</span></p>
+                  <p className="text-blue-300 text-sm">Correo: <span className="font-bold">{resultadoMiembro.email}</span></p>
+                  <p className="text-blue-300 text-sm">Contraseña: <span className="font-bold">{resultadoMiembro.password}</span></p>
+                  <p className="text-blue-200 text-xs mt-2">Al entrar solo verá las secciones permitidas para el rol "{resultadoMiembro.rol}" (pestaña Permisos).</p>
                 </div>
-                <div className="bg-gray-800 rounded-xl p-4 overflow-x-auto">
-                  <p className="text-xs font-mono text-gray-300 whitespace-pre-wrap">{`INSERT INTO usuarios_empresas (user_id, empresa_id, rol, nombres, apellidos, telefono, dni, sede_id, activo)\nSELECT id, '${empresaId}', '${resultadoMiembro.rol}', '${resultadoMiembro.nombres}', '${resultadoMiembro.apellidos || ''}', '${resultadoMiembro.telefono || ''}', '${resultadoMiembro.dni || ''}', ${resultadoMiembro.sede_id ? `'${resultadoMiembro.sede_id}'` : 'NULL'}, true\nFROM auth.users WHERE email = '${resultadoMiembro.email}'\nON CONFLICT DO NOTHING;`}</p>
-                </div>
-                <button onClick={() => copiarSQLMiembro(resultadoMiembro)} className="w-full bg-gray-700 hover:bg-gray-600 text-white py-2 rounded-lg text-sm">📋 Copiar SQL</button>
                 <button onClick={() => { setResultadoMiembro(null); setMostrarNuevoMiembro(false); iniciar() }} className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm">Cerrar</button>
               </div>
             ) : (
@@ -649,7 +662,7 @@ export default function Configuracion() {
                     <input type="email" value={nuevoMiembro.email} onChange={e => setNuevoMiembro({...nuevoMiembro, email: e.target.value})} autoCapitalize="none" autoCorrect="off" className={inputClass} />
                   </div>
                   <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Password</label>
+                    <label className="text-xs text-gray-400 mb-1 block">Contraseña * (mín. 6)</label>
                     <input type="text" value={nuevoMiembro.password} onChange={e => setNuevoMiembro({...nuevoMiembro, password: e.target.value})} className={inputClass} />
                   </div>
                 </div>
@@ -680,7 +693,7 @@ export default function Configuracion() {
                 </div>
                 <div className="flex gap-3 mt-6">
                   <button onClick={() => setMostrarNuevoMiembro(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
-                  <button onClick={generarSQLMiembro} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-medium">Generar SQL</button>
+                  <button onClick={crearMiembro} disabled={creandoMiembro} className="flex-1 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white py-2 rounded-lg text-sm font-medium">{creandoMiembro ? 'Creando...' : 'Crear colaborador'}</button>
                 </div>
               </div>
             )}
