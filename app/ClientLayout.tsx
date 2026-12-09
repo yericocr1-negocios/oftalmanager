@@ -2,7 +2,7 @@
 import { usePathname } from 'next/navigation'
 import AuthGuard from '../components/AuthGuard'
 
-const rutasPublicas = ['/login', '/citas', '/portal']
+const rutasPublicas = ['/login', '/registro', '/citas', '/portal']
 
 export default function ClientLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
