@@ -1,6 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { supabase, getEmpresaId } from '../lib/supabase'
+import { supabase, getEmpresaId, getModulos, tieneAlguno, MODULOS_CAJA } from '../lib/supabase'
 import Sidebar from '../components/Sidebar'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
@@ -9,6 +9,8 @@ export default function Home() {
   const [menuAbierto, setMenuAbierto] = useState(false)
   const [cargando, setCargando] = useState(true)
   const [empresaId, setEmpresaId] = useState<string|null>(null)
+  // Montos y rankings solo para roles con acceso a ventas/caja (igual que en la base de datos)
+  const [verDinero, setVerDinero] = useState(false)
 
   // KPIs
   const [ventasHoy, setVentasHoy] = useState(0)
@@ -40,6 +42,15 @@ export default function Home() {
     const inicioMes = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toISOString()
 
     if (!eid) { setCargando(false); return }
+
+    const puedeVerDinero = tieneAlguno(await getModulos(), MODULOS_CAJA)
+    setVerDinero(puedeVerDinero)
+    if (!puedeVerDinero) {
+      const { count } = await supabase.from('pacientes').select('id', { count: 'exact', head: true }).eq('empresa_id', eid)
+      setClientesTotal(count || 0)
+      setCargando(false)
+      return
+    }
 
     // KPI: ventas hoy y mes desde caja
     const { data: cajahoy } = await supabase.from('caja').select('monto').eq('tipo', 'ingreso').eq('empresa_id', eid).gte('fecha', inicioHoy)
@@ -173,8 +184,10 @@ export default function Home() {
           {/* KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-6">
             {[
+              ...(!verDinero ? [] : [
               { label: 'Ventas hoy', value: 'S/ ' + ventasHoy.toLocaleString(), icon: '💰', color: 'text-green-400' },
               { label: 'Ingresos mes', value: 'S/ ' + ventasMes.toLocaleString(), icon: '📈', color: 'text-blue-400' },
+              ]),
               { label: 'Total clientes', value: clientesTotal.toString(), icon: '👤', color: 'text-orange-400' },
               { label: 'Mi empresa', value: empresaId ? '✓ Activo' : 'Sin empresa', icon: '🏥', color: empresaId ? 'text-green-400' : 'text-red-400' },
             ].map((card) => (
@@ -202,6 +215,7 @@ export default function Home() {
               </div>
             </div>
 
+            {verDinero && (
             <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-5">
               <h3 className="font-semibold mb-4 text-sm md:text-base">Ultimos ingresos</h3>
               {cargando ? (
@@ -222,8 +236,10 @@ export default function Home() {
                 </div>
               )}
             </div>
+            )}
           </div>
 
+          {verDinero && (<>
           {/* Filtros */}
           <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 mb-6">
             <p className="text-xs text-gray-400 mb-3 font-medium">Filtrar rankings:</p>
@@ -332,6 +348,7 @@ export default function Home() {
               </div>
             </div>
           )}
+          </>)}
         </div>
       </div>
     </div>

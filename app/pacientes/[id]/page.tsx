@@ -1,6 +1,6 @@
 'use client'
 import { useState, useEffect } from 'react'
-import { supabase, getEmpresaId, getSedeId } from '../../../lib/supabase'
+import { supabase, getEmpresaId, getSedeId, getModulos, tieneAlguno, MODULOS_CAJA, MODULOS_CUOTAS } from '../../../lib/supabase'
 import Sidebar from '../../../components/Sidebar'
 import PortalPacienteBoton from '../../../components/PortalPacienteBoton'
 
@@ -21,6 +21,14 @@ const statusColors: Record<string, string> = {
 export default function PerfilPaciente({ params }: { params: { id: string } }) {
   const [paciente, setPaciente] = useState<any>(null)
   const [tab, setTab] = useState('datos')
+  // Pestañas según el rol (igual que los permisos de la base de datos)
+  const [modulos, setModulos] = useState<string[]>([])
+  useEffect(() => { getModulos().then(setModulos) }, [])
+  const tabsVisibles = ['datos', 'historia', 'compras', 'citas', 'cuotas', 'envios'].filter(t =>
+    t === 'compras' ? tieneAlguno(modulos, MODULOS_CAJA)
+    : t === 'cuotas' ? tieneAlguno(modulos, MODULOS_CUOTAS)
+    : t === 'envios' ? modulos.includes('envios')
+    : true)
   const [cargando, setCargando] = useState(true)
   const [guardando, setGuardando] = useState(false)
   const [ventasDiarias, setVentasDiarias] = useState<any[]>([])
@@ -356,7 +364,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
           </div>
 
           <div className="flex gap-2 mb-6 overflow-x-auto pb-1">
-            {['datos', 'historia', 'compras', 'citas', 'cuotas', 'envios'].map((t) => (
+            {tabsVisibles.map((t) => (
               <button key={t} onClick={() => setTab(t)} className={'px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm transition-all whitespace-nowrap ' + (tab === t ? 'bg-blue-600 text-white' : 'bg-gray-900 text-gray-400 hover:bg-gray-800')}>
                 {t === 'datos' ? 'Datos' : t === 'historia' ? 'Historia' : t === 'compras' ? 'Compras' : t === 'citas' ? 'Citas' : t === 'cuotas' ? 'Cuotas por cobrar' : '📬 Envíos'}
               </button>
