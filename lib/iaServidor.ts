@@ -28,18 +28,26 @@ export async function sesionDesdeRequest(req: Request, modulos: string[]): Promi
 
 export const MODELO_GEMINI = () => process.env.GEMINI_MODEL || 'gemini-flash-latest'
 
+// Si el modelo principal está saturado (503/429/500), se reintenta con el modelo de respaldo
+const MODELO_RESPALDO = () => process.env.GEMINI_MODEL_RESPALDO || 'gemini-flash-lite-latest'
+
 export async function llamarGemini(body: any): Promise<any> {
   const key = process.env.GEMINI_API_KEY
   if (!key) throw new Error('Falta configurar GEMINI_API_KEY (en .env.local y en Vercel).')
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${MODELO_GEMINI()}:generateContent`
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    body: JSON.stringify(body),
-  })
-  const j = await r.json().catch(() => ({}))
-  if (!r.ok) throw new Error('Gemini: ' + (j?.error?.message || `error ${r.status}`))
-  return j
+  const modelos = [...new Set([MODELO_GEMINI(), MODELO_RESPALDO()])]
+  let ultimoError = ''
+  for (const modelo of modelos) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+      body: JSON.stringify(body),
+    })
+    const j = await r.json().catch(() => ({}))
+    if (r.ok) return j
+    ultimoError = j?.error?.message || `error ${r.status}`
+    if (![429, 500, 503].includes(r.status)) break
+  }
+  throw new Error('Gemini: ' + ultimoError)
 }
 
 export const textoDeRespuesta = (j: any) =>
