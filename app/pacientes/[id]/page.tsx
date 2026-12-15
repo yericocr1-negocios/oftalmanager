@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { supabase, getEmpresaId, getSedeId, getModulos, tieneAlguno, MODULOS_CAJA, MODULOS_CUOTAS } from '../../../lib/supabase'
 import Sidebar from '../../../components/Sidebar'
 import PortalPacienteBoton from '../../../components/PortalPacienteBoton'
+import { useSedes, nombreSede, mapaNumeroCompra, fechaCorta, ESTADO_CUOTA, estadoSugerido, soles } from '../../../lib/negocio'
 
 const campoVacio = { esferico: '', cilindro: '', eje: '', av_cc: '', dip: '', altura: '' }
 
@@ -30,6 +31,8 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     : t === 'envios' ? modulos.includes('envios')
     : true)
   const [cargando, setCargando] = useState(true)
+  const sedes = useSedes()
+  const [numCompra, setNumCompra] = useState<Record<string, string>>({})
   const [guardando, setGuardando] = useState(false)
   const [ventasDiarias, setVentasDiarias] = useState<any[]>([])
   const [ventasEsp, setVentasEsp] = useState<any[]>([])
@@ -157,9 +160,10 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
   }
 
   const cargarVentasEsp = async (id: string, eid: string|null) => {
-    const query = supabase.from('ventas_especializadas').select('*').eq('paciente_id', id).order('created_at', { ascending: false })
+    const query = supabase.from('ventas_especializadas').select('*').eq('paciente_id', id).order('fecha_venta', { ascending: false })
     const { data } = await query
     setVentasEsp(data || [])
+    setNumCompra(mapaNumeroCompra(data || []))
   }
 
   const cargarCitas = async (id: string) => {
@@ -172,7 +176,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
       .from('cuotas_pago')
       .select('*')
       .eq('paciente_id', id)
-      .order('created_at', { ascending: false })
+      .order('fecha_vencimiento', { ascending: true })
     setCuotasPaciente(data || [])
   }
 
@@ -249,7 +253,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
     }])
 
     await supabase.from('caja').insert([{
-      empresa_id: empresaId, sede_id: sedeId, tipo: 'ingreso',
+      empresa_id: empresaId, sede_id: sedeId, tipo: 'ingreso', paciente_id: id, venta_id: ventaData.id,
       concepto: nuevaCompra.concepto,
       monto: nuevaCompra.monto,
       metodo_pago: nuevaCompra.metodo,
@@ -266,7 +270,8 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
 
   const editarCuotaInline = async (id: string, campo: string, valor: any) => {
     setCuotasPaciente(cuotasPaciente.map(c => c.id === id ? { ...c, [campo]: valor } : c))
-    await supabase.from('cuotas_pago').update({ [campo]: valor }).eq('id', id)
+    const { error } = await supabase.from('cuotas_pago').update({ [campo]: valor === '' ? null : valor }).eq('id', id)
+    if (error) alert('No se guardó: ' + error.message)
   }
 
   const getPrecioUnitario = (v: any) => v.cantidad > 0 ? v.monto / v.cantidad : 0
@@ -539,7 +544,9 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                     <table className="w-full min-w-max">
                       <thead className="bg-gray-800">
                         <tr>
+                          <th className={thClass}>N° compra</th>
                           <th className={thClass}>Mes</th>
+                          <th className={thClass}>Sucursal</th>
                           <th className={thClass}>RUC/DNI</th>
                           <th className={thClass}>Ciudad</th>
                           <th className={thClass}>Vendedor</th>
@@ -561,7 +568,9 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                       <tbody>
                         {ventasEsp.map((v) => (
                           <tr key={v.id} className="border-t border-gray-800 hover:bg-gray-800">
+                            <td className={tdClass}><span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full">{numCompra[v.id] || '-'}</span></td>
                             <td className={tdClass}>{v.mes || '-'}</td>
+                            <td className={tdClass}>{nombreSede(sedes, v.sede_id)}</td>
                             <td className={tdClass}>{v.ruc_dni || '-'}</td>
                             <td className={tdClass}>{v.ciudad || '-'}</td>
                             <td className={tdClass}>{v.vendedor || '-'}</td>
@@ -654,6 +663,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                     <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Concepto</th>
                     <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Tipo</th>
                     <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Método</th>
+                    <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Sucursal</th>
                     <th className="text-left px-6 py-3 text-xs text-gray-400 uppercase">Monto</th>
                   </tr>
                 </thead>
@@ -670,6 +680,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                         </span>
                       </td>
                       <td className="px-6 py-3 text-sm text-gray-300 capitalize">{m.metodo_pago || '-'}</td>
+                      <td className="px-6 py-3 text-sm text-gray-400">{nombreSede(sedes, m.sede_id)}</td>
                       <td className={'px-6 py-3 text-sm font-bold ' + (m.tipo === 'ingreso' ? 'text-green-400' : 'text-red-400')}>
                         S/ {Number(m.monto || 0).toFixed(2)}
                       </td>
@@ -724,7 +735,10 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
             <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
               <div className="px-6 py-4 border-b border-gray-800 flex justify-between items-center">
                 <h3 className="font-semibold">Cuotas por cobrar</h3>
-                <span className="text-sm text-gray-400">{cuotasPaciente.length} cuotas</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-gray-400">{cuotasPaciente.filter(c => (Number(c.monto_pagado) || 0) < (Number(c.monto) || 0) - 0.009).length} por cobrar de {cuotasPaciente.length} · saldo {soles(cuotasPaciente.reduce((s, c) => s + Math.max(0, (Number(c.monto) || 0) - (Number(c.monto_pagado) || 0)), 0))}</span>
+                  <a href="/cobranzas" className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded-lg text-xs">Ir a Cobranzas</a>
+                </div>
               </div>
               {cuotasPaciente.length === 0 ? (
                 <div className="text-center text-gray-400 py-12">
@@ -736,22 +750,26 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                 <table className="w-full min-w-max">
                   <thead>
                     <tr className="border-b border-gray-800">
-                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Cliente</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Fecha de pago</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Ciudad</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Cuota</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">N° compra</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Monto</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Estado</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Monto pagado</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Fecha pagado</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Sucursal</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Factura / guía</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase">Comentario</th>
                     </tr>
                   </thead>
                   <tbody>
                     {cuotasPaciente.map((c) => (
                       <tr key={c.id} className="border-b border-gray-800 hover:bg-gray-800">
-                        <td className="px-4 py-3 text-sm font-medium whitespace-nowrap">{c.cliente_nombre}</td>
+                        <td className="px-4 py-3 text-sm whitespace-nowrap"><span className={'inline-block w-2 h-2 rounded-full mr-2 ' + ESTADO_CUOTA[estadoSugerido(c)].punto} />{fechaCorta(c.fecha_vencimiento)}</td>
                         <td className="px-4 py-3 text-sm text-gray-300">{c.ciudad || '-'}</td>
-                        <td className="px-4 py-3 text-sm text-gray-300">#{c.numero_cuota}</td>
+                        <td className="px-4 py-3 text-sm text-gray-300">{c.numero_cuota}/{c.total_cuotas || c.numero_cuota}</td>
+                        <td className="px-4 py-3 text-sm">{numCompra[c.venta_especializada_id] ? <span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full">{numCompra[c.venta_especializada_id]}</span> : '-'}</td>
                         <td className="px-4 py-3 text-sm font-bold text-blue-400">S/ {c.monto}</td>
                         <td className="px-4 py-3">
                           <select value={c.color_estado || 'verde'} onChange={(e) => editarCuotaInline(c.id, 'color_estado', e.target.value)} className={'text-xs px-2 py-1 rounded-full border-0 cursor-pointer text-white ' + statusCuotaColors[c.color_estado || 'verde']}>
@@ -766,7 +784,9 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                         <td className="px-4 py-3">
                           <input type="date" value={c.fecha_pagado || ''} onChange={(e) => editarCuotaInline(c.id, 'fecha_pagado', e.target.value)} className="bg-transparent text-white text-xs focus:outline-none border-b border-gray-700 focus:border-blue-500" />
                         </td>
-                        <td className="px-4 py-3 text-sm text-gray-300">{c.sucursal || '-'}</td>
+                        <td className="px-4 py-3 text-sm text-gray-300">{nombreSede(sedes, c.sede_id, c.sucursal)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-300">{c.guia_factura || '-'}</td>
+                        <td className="px-4 py-3 text-xs text-gray-400">{c.comentario || '-'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -797,6 +817,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                       <tr>
                         <th className={thClass}>Fecha</th>
                         <th className={thClass}>Ciudad</th>
+                        <th className={thClass}>Sucursal</th>
                         <th className={thClass}>Código envío</th>
                         <th className={thClass}>N° envío</th>
                         <th className={thClass}>Empresa envío</th>
@@ -811,6 +832,7 @@ export default function PerfilPaciente({ params }: { params: { id: string } }) {
                         <tr key={e.id} className="border-t border-gray-800 hover:bg-gray-800">
                           <td className={tdClass}>{e.fecha}</td>
                           <td className={tdClass}>{e.ciudad || '-'}</td>
+                          <td className={tdClass}>{nombreSede(sedes, e.sede_id)}</td>
                           <td className={tdClass}>{e.codigo_envio || '-'}</td>
                           <td className={tdClass}>{e.numero_envio || '-'}</td>
                           <td className={tdClass}>{e.empresa_envio || '-'}</td>

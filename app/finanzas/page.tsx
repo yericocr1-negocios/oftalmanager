@@ -3,6 +3,8 @@ import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
 import { igvIncluido, desglosarCompra, OPCIONES_IGV, TipoIgv } from '../../lib/igv'
+import { useSedes, nombreSede, fechaCorta } from '../../lib/negocio'
+import { categoriaPorKey } from '../../lib/gastos'
 
 const statusCuotaColors: Record<string, string> = {
   verde: 'bg-green-600',
@@ -39,11 +41,13 @@ export default function Finanzas() {
   const [clienteCuotaSeleccionado, setClienteCuotaSeleccionado] = useState<any>(null)
   const [mostrarDropdownCuota, setMostrarDropdownCuota] = useState(false)
   const [filtroCaja, setFiltroCaja] = useState({ cliente: '', metodo: '', tipo: '' })
-  const [filtroCuotas, setFiltroCuotas] = useState({ cliente: '', estado: '' })
+  const [filtroCuotas, setFiltroCuotas] = useState({ cliente: '', estado: '', sede: '' })
   const [filtroPagar, setFiltroPagar] = useState({ proveedor: '', estado: '' })
-  const [nuevoMov, setNuevoMov] = useState({ cliente: '', concepto: '', metodo: 'efectivo', tipo: 'ingreso', monto: 0, fecha: new Date().toISOString().split('T')[0] })
+  const [nuevoMov, setNuevoMov] = useState({ cliente: '', concepto: '', metodo: 'efectivo', tipo: 'ingreso', monto: 0, fecha: new Date().toISOString().split('T')[0], sede_id: '' })
   const [nuevoPagar, setNuevoPagar] = useState({ proveedor: '', tipo: '', fecha_venta: '', producto: '', total: 0, pagado: 0, pendiente: 0, fecha_vencimiento: '', estado: 'pendiente', tipo_igv: 'incluido' as TipoIgv })
-  const [nuevaCuota, setNuevaCuota] = useState({ cliente_nombre: '', ciudad: '', numero_cuota: 1, monto: 0, color_estado: 'verde', monto_pagado: 0, fecha_pagado: '', sucursal: '', fecha_vencimiento: '' })
+  const CUOTA_VACIA = { cliente_nombre: '', ciudad: '', numero_cuota: 1, total_cuotas: 1, monto: 0, color_estado: 'naranja', monto_pagado: 0, fecha_pagado: '', sucursal: '', sede_id: '', fecha_vencimiento: '', guia_factura: '', comentario: '' }
+  const [nuevaCuota, setNuevaCuota] = useState({ ...CUOTA_VACIA })
+  const sedes = useSedes()
 
   useEffect(() => { iniciar() }, [])
 
@@ -101,13 +105,14 @@ export default function Finanzas() {
 
   const cuotasFiltradas = cuotas.filter(c =>
     (filtroCuotas.cliente === '' || (c.cliente_nombre || '').toLowerCase().includes(filtroCuotas.cliente.toLowerCase())) &&
-    (filtroCuotas.estado === '' || c.color_estado === filtroCuotas.estado)
-  )
+    (filtroCuotas.estado === '' || c.color_estado === filtroCuotas.estado) &&
+    (filtroCuotas.sede === '' || c.sede_id === filtroCuotas.sede)
+  ).sort((a, b) => String(a.fecha_vencimiento || '9999').localeCompare(String(b.fecha_vencimiento || '9999')))
 
   const pagarFiltrados = pagar.filter(p =>
     (filtroPagar.proveedor === '' || (p.proveedor || '').toLowerCase().includes(filtroPagar.proveedor.toLowerCase())) &&
     (filtroPagar.estado === '' || p.estado === filtroPagar.estado)
-  )
+  ).sort((a, b) => (a.estado === 'pagado' ? 1 : 0) - (b.estado === 'pagado' ? 1 : 0) || String(a.fecha_vencimiento || '9999').localeCompare(String(b.fecha_vencimiento || '9999')))
 
   const ingresos = movimientos.filter(m => m.tipo === 'ingreso').reduce((sum, m) => sum + (m.monto || 0), 0)
   const egresos = movimientos.filter(m => m.tipo === 'egreso').reduce((sum, m) => sum + (m.monto || 0), 0)
@@ -131,7 +136,7 @@ export default function Finanzas() {
       : nuevoMov.cliente
 
     const { data: cajaNueva, error } = await supabase.from('caja').insert([{
-      empresa_id: empresaId, sede_id: sedeId, tipo: nuevoMov.tipo,
+      empresa_id: empresaId, sede_id: nuevoMov.sede_id || sedeId, tipo: nuevoMov.tipo,
       concepto: nuevoMov.concepto,
       monto: nuevoMov.monto, metodo_pago: nuevoMov.metodo,
       cliente_nombre: nombreCliente,
@@ -172,7 +177,7 @@ export default function Finanzas() {
     }
 
     setMostrarMov(false)
-    setNuevoMov({ cliente: '', concepto: '', metodo: 'efectivo', tipo: 'ingreso', monto: 0, fecha: new Date().toISOString().split('T')[0] })
+    setNuevoMov({ cliente: '', concepto: '', metodo: 'efectivo', tipo: 'ingreso', monto: 0, fecha: new Date().toISOString().split('T')[0], sede_id: '' })
     setClienteMovSeleccionado(null)
     setBusquedaClienteMov('')
     cargarDatos(empresaId, sedeId)
@@ -193,17 +198,21 @@ export default function Finanzas() {
       cliente_nombre: nombreCliente,
       ciudad,
       numero_cuota: nuevaCuota.numero_cuota,
+      total_cuotas: nuevaCuota.total_cuotas || nuevaCuota.numero_cuota,
       monto: nuevaCuota.monto,
       color_estado: nuevaCuota.color_estado,
       monto_pagado: nuevaCuota.monto_pagado,
       fecha_pagado: nuevaCuota.fecha_pagado || null,
-      sucursal: nuevaCuota.sucursal,
+      sede_id: nuevaCuota.sede_id || null,
+      sucursal: nombreSede(sedes, nuevaCuota.sede_id, ''),
+      guia_factura: nuevaCuota.guia_factura || null,
+      comentario: nuevaCuota.comentario || null,
       fecha_vencimiento: nuevaCuota.fecha_vencimiento || null,
-      estado: 'pendiente',
+      estado: nuevaCuota.color_estado === 'verde' ? 'pagado' : 'pendiente',
     }])
     if (error) { alert('Error: ' + error.message); return }
     setMostrarCuota(false)
-    setNuevaCuota({ cliente_nombre: '', ciudad: '', numero_cuota: 1, monto: 0, color_estado: 'verde', monto_pagado: 0, fecha_pagado: '', sucursal: '', fecha_vencimiento: '' })
+    setNuevaCuota({ ...CUOTA_VACIA })
     setClienteCuotaSeleccionado(null)
     setBusquedaClienteCuota('')
     cargarDatos(empresaId, sedeId)
@@ -215,11 +224,15 @@ export default function Finanzas() {
       cliente_nombre: editandoCuota.cliente_nombre,
       ciudad: editandoCuota.ciudad,
       numero_cuota: editandoCuota.numero_cuota,
+      total_cuotas: editandoCuota.total_cuotas || null,
       monto: editandoCuota.monto,
       color_estado: editandoCuota.color_estado,
       monto_pagado: editandoCuota.monto_pagado,
       fecha_pagado: editandoCuota.fecha_pagado || null,
-      sucursal: editandoCuota.sucursal,
+      sede_id: editandoCuota.sede_id || null,
+      sucursal: nombreSede(sedes, editandoCuota.sede_id, editandoCuota.sucursal || ''),
+      guia_factura: editandoCuota.guia_factura || null,
+      comentario: editandoCuota.comentario || null,
       fecha_vencimiento: editandoCuota.fecha_vencimiento || null,
     }).eq('id', editandoCuota.id)
     if (error) { alert('Error: ' + error.message); return }
@@ -229,13 +242,15 @@ export default function Finanzas() {
 
   const eliminarCuota = async (id: string) => {
     if (!confirm('¿Eliminar?')) return
-    await supabase.from('cuotas_pago').delete().eq('id', id)
+    const { error } = await supabase.from('cuotas_pago').delete().eq('id', id)
+    if (error) { alert('No se pudo eliminar: ' + error.message); return }
     setCuotas(cuotas.filter(c => c.id !== id))
   }
 
   const editarCuotaInline = async (id: string, campo: string, valor: any) => {
     setCuotas(cuotas.map(c => c.id === id ? { ...c, [campo]: valor } : c))
-    await supabase.from('cuotas_pago').update({ [campo]: valor }).eq('id', id)
+    const { error } = await supabase.from('cuotas_pago').update({ [campo]: valor === '' ? null : valor }).eq('id', id)
+    if (error) alert('No se guardó: ' + error.message)
   }
 
   const guardarPagar = async () => {
@@ -286,7 +301,11 @@ export default function Finanzas() {
       }
       return updated
     }))
-    await supabase.from('cuentas_pagar').update({ [campo]: valor }).eq('id', id)
+    const p = pagar.find(x => x.id === id)
+    const cambios: any = { [campo]: valor }
+    if (p && (campo === 'total' || campo === 'pagado')) cambios.pendiente = (campo === 'total' ? Number(valor) : Number(p.total) || 0) - (campo === 'pagado' ? Number(valor) : Number(p.pagado) || 0)
+    const { error } = await supabase.from('cuentas_pagar').update(cambios).eq('id', id)
+    if (error) alert('No se guardó: ' + error.message)
   }
 
   const eliminarPagar = async (id: string) => {
@@ -308,8 +327,8 @@ export default function Finanzas() {
       rows = movimientosFiltrados.map(m => [new Date(m.fecha).toLocaleDateString('es-PE'), m.cliente_nombre || '', m.tipo || '', m.monto || 0, m.metodo_pago || '', m.concepto || ''])
       filename = 'caja.csv'
     } else if (tab === 'cuotas') {
-      headers = ['Cliente', 'Ciudad', 'Cuota', 'Monto', 'Estado', 'Monto pagado', 'Fecha pagado', 'Sucursal']
-      rows = cuotasFiltradas.map(c => [c.cliente_nombre || '', c.ciudad || '', '#' + c.numero_cuota, c.monto || 0, c.color_estado || '', c.monto_pagado || 0, c.fecha_pagado || '', c.sucursal || ''])
+      headers = ['Cliente', 'Ciudad', 'Cuota', 'Monto', 'Estado', 'Monto pagado', 'Fecha de pago', 'Fecha pagado', 'Sucursal', 'Factura/Guia', 'Comentario']
+      rows = cuotasFiltradas.map(c => [c.cliente_nombre || '', c.ciudad || '', `${c.numero_cuota}/${c.total_cuotas || c.numero_cuota}`, c.monto || 0, c.color_estado || '', c.monto_pagado || 0, c.fecha_vencimiento || '', c.fecha_pagado || '', nombreSede(sedes, c.sede_id, c.sucursal), c.guia_factura || '', c.comentario || ''])
       filename = 'cuotas.csv'
     } else {
       headers = ['Proveedor', 'Tipo', 'Producto', 'Total', 'Pagado', 'Pendiente', 'Vence', 'Estado']
@@ -394,7 +413,7 @@ export default function Finanzas() {
           )}
 
           {mostrarFiltros && tab === 'cuotas' && (
-            <div className="bg-gray-900 border border-gray-700 rounded-xl p-4 mb-4 grid grid-cols-3 gap-3">
+            <div className="bg-gray-900 border border-gray-700 rounded-xl p-4 mb-4 grid grid-cols-2 md:grid-cols-4 gap-3">
               <input placeholder="Cliente..." value={filtroCuotas.cliente} onChange={(e) => setFiltroCuotas({...filtroCuotas, cliente: e.target.value})} className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none" />
               <select value={filtroCuotas.estado} onChange={(e) => setFiltroCuotas({...filtroCuotas, estado: e.target.value})} className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none">
                 <option value="">Todos</option>
@@ -402,7 +421,11 @@ export default function Finanzas() {
                 <option value="naranja">Naranja</option>
                 <option value="rojo">Rojo</option>
               </select>
-              <button onClick={() => setFiltroCuotas({ cliente: '', estado: '' })} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-xs">Limpiar</button>
+              <select value={filtroCuotas.sede} onChange={(e) => setFiltroCuotas({...filtroCuotas, sede: e.target.value})} className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none">
+                <option value="">Todas las sucursales</option>
+                {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+              </select>
+              <button onClick={() => setFiltroCuotas({ cliente: '', estado: '', sede: '' })} className="bg-gray-700 text-white px-3 py-2 rounded-lg text-xs">Limpiar</button>
             </div>
           )}
 
@@ -432,12 +455,13 @@ export default function Finanzas() {
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Monto</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Metodo</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Comentario</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Sucursal</th>
                       <th className="px-4 py-3"></th>
                     </tr>
                   </thead>
                   <tbody>
                     {movimientosFiltrados.length === 0 ? (
-                      <tr><td colSpan={7} className="px-4 py-12 text-center text-gray-400 text-sm">No hay movimientos</td></tr>
+                      <tr><td colSpan={8} className="px-4 py-12 text-center text-gray-400 text-sm">No hay movimientos</td></tr>
                     ) : movimientosFiltrados.map((m) => (
                       <tr key={m.id} className="border-b border-gray-800 hover:bg-gray-800">
                         <td className="px-4 py-3 text-xs text-gray-400 whitespace-nowrap">{new Date(m.fecha).toLocaleDateString('es-PE')}</td>
@@ -450,6 +474,7 @@ export default function Finanzas() {
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-300 capitalize">{m.metodo_pago || '-'}</td>
                         <td className="px-4 py-3 text-sm text-gray-300">{m.concepto || '-'}</td>
+                        <td className="px-4 py-3 text-xs text-gray-400 whitespace-nowrap">{nombreSede(sedes, m.sede_id)}</td>
                         <td className="px-4 py-3">
                           <button onClick={() => eliminarMovimiento(m.id)} className="text-red-400 hover:text-red-300 text-xs">🗑</button>
                         </td>
@@ -464,7 +489,7 @@ export default function Finanzas() {
                         <span className="text-gray-500 mx-1">|</span>
                         <span className="text-red-400">-S/ {egresos.toLocaleString()}</span>
                       </td>
-                      <td colSpan={3}></td>
+                      <td colSpan={4}></td>
                     </tr>
                   </tfoot>
                 </table>
@@ -483,19 +508,22 @@ export default function Finanzas() {
                     <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Monto</th>
                     <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Estado</th>
                     <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Monto pagado</th>
+                    <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Fecha de pago</th>
                     <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Fecha pagado</th>
                     <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Sucursal</th>
+                    <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Factura / guía</th>
+                    <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Comentario</th>
                     <th className="px-4 py-3"></th>
                   </tr>
                 </thead>
                 <tbody>
                   {cuotasFiltradas.length === 0 ? (
-                    <tr><td colSpan={9} className="px-4 py-12 text-center text-gray-400 text-sm">No hay cuotas</td></tr>
+                    <tr><td colSpan={12} className="px-4 py-12 text-center text-gray-400 text-sm">No hay cuotas · <a href="/cobranzas" className="text-blue-400">ver Cobranzas</a></td></tr>
                   ) : cuotasFiltradas.map((c) => (
                     <tr key={c.id} className="border-b border-gray-800 hover:bg-gray-800">
                       <td className="px-4 py-3 text-sm font-medium whitespace-nowrap">{c.cliente_nombre}</td>
                       <td className="px-4 py-3 text-sm text-gray-300">{c.ciudad || '-'}</td>
-                      <td className="px-4 py-3 text-sm text-gray-300">#{c.numero_cuota}</td>
+                      <td className="px-4 py-3 text-sm text-gray-300">{c.numero_cuota}/{c.total_cuotas || c.numero_cuota}</td>
                       <td className="px-4 py-3 text-sm font-bold text-blue-400">S/ {c.monto}</td>
                       <td className="px-4 py-3">
                         <select value={c.color_estado || 'verde'} onChange={(e) => editarCuotaInline(c.id, 'color_estado', e.target.value)} className={'text-xs px-2 py-1 rounded-full border-0 cursor-pointer text-white ' + statusCuotaColors[c.color_estado || 'verde']}>
@@ -507,10 +535,18 @@ export default function Finanzas() {
                       <td className="px-4 py-3">
                         <input type="number" value={c.monto_pagado || 0} onChange={(e) => editarCuotaInline(c.id, 'monto_pagado', Number(e.target.value))} className="bg-transparent text-green-400 text-sm w-20 focus:outline-none border-b border-gray-700 focus:border-blue-500" />
                       </td>
+                      <td className={'px-4 py-3 text-xs whitespace-nowrap ' + (c.fecha_vencimiento && c.fecha_vencimiento < new Date().toISOString().slice(0, 10) && (c.monto_pagado || 0) < (c.monto || 0) ? 'text-red-400 font-semibold' : 'text-gray-300')}>{fechaCorta(c.fecha_vencimiento)}</td>
                       <td className="px-4 py-3">
                         <input type="date" value={c.fecha_pagado || ''} onChange={(e) => editarCuotaInline(c.id, 'fecha_pagado', e.target.value)} className="bg-transparent text-white text-xs focus:outline-none border-b border-gray-700 focus:border-blue-500" />
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-300">{c.sucursal || '-'}</td>
+                      <td className="px-4 py-3">
+                        <select value={c.sede_id || ''} onChange={(e) => editarCuotaInline(c.id, 'sede_id', e.target.value)} className="bg-transparent text-gray-300 text-xs focus:outline-none">
+                          <option value="" className="bg-gray-800">{c.sucursal || '—'}</option>
+                          {sedes.map(s => <option key={s.id} value={s.id} className="bg-gray-800">{s.nombre}</option>)}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-300 whitespace-nowrap">{c.guia_factura || '-'}</td>
+                      <td className="px-4 py-3 text-xs text-gray-400 max-w-40 truncate" title={c.comentario || ''}>{c.comentario || '-'}</td>
                       <td className="px-4 py-3 flex gap-2">
                         <button onClick={() => setEditandoCuota({...c})} className="text-blue-400 hover:text-blue-300 text-xs">✏</button>
                         <button onClick={() => eliminarCuota(c.id)} className="text-red-400 hover:text-red-300 text-xs">🗑</button>
@@ -523,12 +559,15 @@ export default function Finanzas() {
           )}
 
           {tab === 'pagar' && (
+            <p className="text-xs text-gray-400 mb-2">💡 Estas son las mismas deudas de <a href="/control-gastos" className="text-blue-400 hover:text-blue-300">Control de gastos</a>, donde puedes registrarlas con detalle (luz, banco, alquiler...) y marcarlas como pagadas.</p>
+          )}
+          {tab === 'pagar' && (
             <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-x-auto">
               {cargando ? <div className="text-center text-gray-400 py-12">Cargando...</div> : (
                 <table className="w-full min-w-max">
                   <thead>
                     <tr className="border-b border-gray-800">
-                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Proveedor</th>
+                      <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Proveedor / acreedor</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Tipo</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Producto</th>
                       <th className="text-left px-4 py-3 text-xs text-gray-400 uppercase whitespace-nowrap">Total</th>
@@ -545,7 +584,11 @@ export default function Finanzas() {
                     ) : pagarFiltrados.map((p) => (
                       <tr key={p.id} className="border-b border-gray-800 hover:bg-gray-800">
                         <td className="px-4 py-3"><input value={p.proveedor || ''} onChange={(e) => editarPagar(p.id, 'proveedor', e.target.value)} className="bg-transparent text-white text-sm w-full focus:outline-none border-b border-gray-700 focus:border-blue-500 min-w-24" /></td>
-                        <td className="px-4 py-3"><input value={p.tipo || ''} onChange={(e) => editarPagar(p.id, 'tipo', e.target.value)} className="bg-transparent text-white text-sm w-full focus:outline-none border-b border-gray-700 focus:border-blue-500 min-w-20" /></td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          {p.categoria && <span className="mr-1">{categoriaPorKey(p.categoria).icono}</span>}
+                          <input value={p.tipo || ''} onChange={(e) => editarPagar(p.id, 'tipo', e.target.value)} className="bg-transparent text-white text-sm w-28 focus:outline-none border-b border-gray-700 focus:border-blue-500" />
+                          {p.numero_cuota ? <span className="text-[10px] text-gray-500 ml-1">{p.numero_cuota}/{p.total_cuotas}</span> : null}
+                        </td>
                         <td className="px-4 py-3"><input value={p.producto || ''} onChange={(e) => editarPagar(p.id, 'producto', e.target.value)} className="bg-transparent text-white text-sm w-full focus:outline-none border-b border-gray-700 focus:border-blue-500 min-w-28" /></td>
                         <td className="px-4 py-3"><input type="number" value={p.total || 0} onChange={(e) => editarPagar(p.id, 'total', Number(e.target.value))} className="bg-transparent text-white text-sm w-16 focus:outline-none border-b border-gray-700 focus:border-blue-500" /></td>
                         <td className="px-4 py-3"><input type="number" value={p.pagado || 0} onChange={(e) => editarPagar(p.id, 'pagado', Number(e.target.value))} className="bg-transparent text-green-400 text-sm w-16 focus:outline-none border-b border-gray-700 focus:border-blue-500" /></td>
@@ -607,6 +650,15 @@ export default function Finanzas() {
                   </div>
                 )}
               </div>
+              {sedes.length > 0 && (
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Sucursal</label>
+                  <select value={nuevoMov.sede_id} onChange={(e) => setNuevoMov({...nuevoMov, sede_id: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
+                    <option value="">{sedes.length === 1 ? sedes[0].nombre : 'Seleccionar...'}</option>
+                    {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className="text-xs text-gray-400 mb-1 block">Comentario</label>
                 <input type="text" value={nuevoMov.concepto} onChange={(e) => setNuevoMov({...nuevoMov, concepto: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
@@ -710,11 +762,28 @@ export default function Finanzas() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Sucursal</label>
-                  <input type="text" value={nuevaCuota.sucursal} onChange={(e) => setNuevaCuota({...nuevaCuota, sucursal: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                  <select value={nuevaCuota.sede_id} onChange={(e) => setNuevaCuota({...nuevaCuota, sede_id: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
+                    <option value="">Sin sucursal</option>
+                    {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  </select>
                 </div>
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Fecha vencimiento</label>
                   <input type="date" value={nuevaCuota.fecha_vencimiento} onChange={(e) => setNuevaCuota({...nuevaCuota, fecha_vencimiento: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Total de cuotas</label>
+                  <input type="number" min={1} value={nuevaCuota.total_cuotas} onChange={(e) => setNuevaCuota({...nuevaCuota, total_cuotas: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">N° factura / guía</label>
+                  <input type="text" value={nuevaCuota.guia_factura} onChange={(e) => setNuevaCuota({...nuevaCuota, guia_factura: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Comentario</label>
+                  <input type="text" value={nuevaCuota.comentario} onChange={(e) => setNuevaCuota({...nuevaCuota, comentario: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
               </div>
             </div>
@@ -775,11 +844,28 @@ export default function Finanzas() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Sucursal</label>
-                  <input type="text" value={editandoCuota.sucursal || ''} onChange={(e) => setEditandoCuota({...editandoCuota, sucursal: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                  <select value={editandoCuota.sede_id || ''} onChange={(e) => setEditandoCuota({...editandoCuota, sede_id: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
+                    <option value="">{editandoCuota.sucursal || 'Sin sucursal'}</option>
+                    {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  </select>
                 </div>
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Fecha vencimiento</label>
                   <input type="date" value={editandoCuota.fecha_vencimiento || ''} onChange={(e) => setEditandoCuota({...editandoCuota, fecha_vencimiento: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Total de cuotas</label>
+                  <input type="number" min={1} value={editandoCuota.total_cuotas || ''} onChange={(e) => setEditandoCuota({...editandoCuota, total_cuotas: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">N° factura / guía</label>
+                  <input type="text" value={editandoCuota.guia_factura || ''} onChange={(e) => setEditandoCuota({...editandoCuota, guia_factura: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Comentario</label>
+                  <input type="text" value={editandoCuota.comentario || ''} onChange={(e) => setEditandoCuota({...editandoCuota, comentario: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
                 </div>
               </div>
             </div>

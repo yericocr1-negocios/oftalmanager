@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import { useSedes, nombreSede, mapaNumeroCompra } from '../../lib/negocio'
 import { igvIncluido, baseSinIgv, desglosarCompra, igvDeCompra, baseDeCompra, OPCIONES_IGV, TipoIgv } from '../../lib/igv'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
@@ -15,7 +16,9 @@ export default function Contabilidad() {
 
   // Ventas — directo desde ventas_especializadas
   const [ventas, setVentas] = useState<any[]>([])
-  const [filtroVentas, setFiltroVentas] = useState({ mes: '', cliente: '', ciudad: '', vendedor: '', guia: '', status: '' })
+  const [filtroVentas, setFiltroVentas] = useState({ mes: '', cliente: '', ciudad: '', vendedor: '', guia: '', status: '', sede: '' })
+  const sedes = useSedes()
+  const [cuotasVenta, setCuotasVenta] = useState<Record<string, { n: number, pagadas: number, saldo: number }>>({})
 
   // Compras
   const [compras, setCompras] = useState<any[]>([])
@@ -52,6 +55,17 @@ export default function Contabilidad() {
       .eq('empresa_id', eid)
       .order('created_at', { ascending: false })
     setVentas(ventasData || [])
+
+    // Cuotas por cobrar de cada venta (mismas de Cobranzas y Finanzas)
+    const { data: cuotasData } = await supabase.from('cuotas_pago').select('venta_especializada_id, monto, monto_pagado')
+      .eq('empresa_id', eid).not('venta_especializada_id', 'is', null)
+    const acc: Record<string, { n: number, pagadas: number, saldo: number }> = {}
+    for (const c of (cuotasData || [])) {
+      const k = c.venta_especializada_id, sal = (Number(c.monto) || 0) - (Number(c.monto_pagado) || 0)
+      acc[k] = acc[k] || { n: 0, pagadas: 0, saldo: 0 }
+      acc[k].n++; if (sal <= 0.009) acc[k].pagadas++; else acc[k].saldo += sal
+    }
+    setCuotasVenta(acc)
 
     const { data: comprasData } = await supabase
       .from('contabilidad_compras')
@@ -92,8 +106,11 @@ export default function Contabilidad() {
     (filtroVentas.ciudad === '' || (v.ciudad || '').toLowerCase().includes(filtroVentas.ciudad.toLowerCase())) &&
     (filtroVentas.vendedor === '' || (v.vendedor || '').toLowerCase().includes(filtroVentas.vendedor.toLowerCase())) &&
     (filtroVentas.guia === '' || (v.guia_factura || '').toLowerCase().includes(filtroVentas.guia.toLowerCase())) &&
-    (filtroVentas.status === '' || v.status === filtroVentas.status)
+    (filtroVentas.status === '' || v.status === filtroVentas.status) &&
+    (filtroVentas.sede === '' || v.sede_id === filtroVentas.sede)
   )
+  const numCompra = mapaNumeroCompra(ventas)
+  const porCobrarFiltrado = ventasFiltradas.reduce((s, v) => s + (cuotasVenta[v.id]?.saldo || 0), 0)
 
   const comprasFiltradas = compras.filter(c =>
     (filtroCompras.empresa === '' || (c.empresa_proveedor || '').toLowerCase().includes(filtroCompras.empresa.toLowerCase())) &&
@@ -202,9 +219,9 @@ export default function Contabilidad() {
           {tab === 'ventas' && (
             <div className="bg-gray-900 border border-gray-800 rounded-xl overflow-hidden">
               <div className="px-4 py-3 border-b border-gray-700 bg-blue-900 bg-opacity-30">
-                <p className="text-xs text-blue-400">📊 Datos sincronizados en tiempo real desde Control de Ventas — {ventasFiltradas.length} registros</p>
+                <p className="text-xs text-blue-400">📊 Datos sincronizados en tiempo real desde Control de Ventas y Venta especializada — {ventasFiltradas.length} registros · por cobrar <a href="/cobranzas" className="underline">S/ {porCobrarFiltrado.toFixed(2)}</a></p>
               </div>
-              <div className="p-4 border-b border-gray-700 grid grid-cols-2 md:grid-cols-6 gap-2">
+              <div className="p-4 border-b border-gray-700 grid grid-cols-2 md:grid-cols-7 gap-2">
                 <input placeholder="Mes..." value={filtroVentas.mes} onChange={e => setFiltroVentas({...filtroVentas, mes: e.target.value})} className={filterClass} />
                 <input placeholder="Cliente..." value={filtroVentas.cliente} onChange={e => setFiltroVentas({...filtroVentas, cliente: e.target.value})} className={filterClass} />
                 <input placeholder="Ciudad..." value={filtroVentas.ciudad} onChange={e => setFiltroVentas({...filtroVentas, ciudad: e.target.value})} className={filterClass} />
@@ -216,12 +233,18 @@ export default function Contabilidad() {
                   <option value="naranja">Naranja</option>
                   <option value="rojo">Rojo</option>
                 </select>
+                <select value={filtroVentas.sede} onChange={e => setFiltroVentas({...filtroVentas, sede: e.target.value})} className={filterClass}>
+                  <option value="">Todas las sucursales</option>
+                  {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                </select>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full min-w-max">
                   <thead className="bg-gray-800">
                     <tr>
+                      <th className={thClass}>N° compra</th>
                       <th className={thClass}>Mes</th>
+                      <th className={thClass}>Sucursal</th>
                       <th className={thClass}>Cliente</th>
                       <th className={thClass}>RUC/DNI</th>
                       <th className={thClass}>Ciudad</th>
@@ -239,21 +262,24 @@ export default function Contabilidad() {
                       <th className={thClass}>Comentarios</th>
                       <th className={thClass}>Cuotas</th>
                       <th className={thClass}>Fechas pago</th>
+                      <th className={thClass}>Cobranza</th>
                       <th className={thClass}>Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {cargando ? (
-                      <tr><td colSpan={19} className="text-center text-gray-400 py-12">Cargando...</td></tr>
+                      <tr><td colSpan={22} className="text-center text-gray-400 py-12">Cargando...</td></tr>
                     ) : ventasFiltradas.length === 0 ? (
-                      <tr><td colSpan={19} className="text-center text-gray-400 py-12">
+                      <tr><td colSpan={22} className="text-center text-gray-400 py-12">
                         <p className="text-4xl mb-3">📊</p>
                         <p>No hay ventas registradas</p>
                         <a href="/control-ventas" className="mt-3 inline-block bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">Ir a Control de Ventas</a>
                       </td></tr>
                     ) : ventasFiltradas.map(v => (
                       <tr key={v.id} className="border-t border-gray-800 hover:bg-gray-800">
+                        <td className={tdClass}><span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full">{numCompra[v.id] || '-'}</span></td>
                         <td className={tdClass}>{v.mes || '-'}</td>
+                        <td className={tdClass}>{nombreSede(sedes, v.sede_id)}</td>
                         <td className={tdClass + ' font-medium'}>{v.cliente || '-'}</td>
                         <td className={tdClass}>{v.ruc_dni || '-'}</td>
                         <td className={tdClass}>{v.ciudad || '-'}</td>
@@ -274,6 +300,9 @@ export default function Contabilidad() {
                         <td className={tdClass}>{v.num_cuotas || '-'}</td>
                         <td className={tdClass}>{v.fechas_pago || '-'}</td>
                         <td className={tdClass}>
+                          {cuotasVenta[v.id] ? <a href={'/cobranzas?venta=' + v.id} className="text-xs hover:text-blue-300">{cuotasVenta[v.id].pagadas}/{cuotasVenta[v.id].n} pagadas{cuotasVenta[v.id].saldo > 0 ? ` · debe S/ ${cuotasVenta[v.id].saldo.toFixed(2)}` : ' ✓'}</a> : <span className="text-xs text-gray-500">{v.tipo_pago === 'credito' ? 'sin cuotas' : 'contado'}</span>}
+                        </td>
+                        <td className={tdClass}>
                           <span className={'text-xs px-2 py-1 rounded-full text-white ' + (v.status === 'verde' ? 'bg-green-600' : v.status === 'naranja' ? 'bg-orange-500' : v.status === 'rojo' ? 'bg-red-600' : 'bg-gray-600')}>
                             {v.status || '-'}
                           </span>
@@ -283,10 +312,10 @@ export default function Contabilidad() {
                   </tbody>
                   <tfoot>
                     <tr className="bg-gray-800 border-t border-gray-700">
-                      <td colSpan={5} className="px-3 py-3 text-xs text-gray-400 font-bold uppercase">Totales</td>
+                      <td colSpan={7} className="px-3 py-3 text-xs text-gray-400 font-bold uppercase">Totales</td>
                       <td className="px-3 py-3 text-sm font-bold text-green-400">S/ {totalVentas.toFixed(2)}</td>
                       <td className="px-3 py-3 text-sm font-bold text-yellow-400">S/ {totalImpuesto.toFixed(2)}</td>
-                      <td colSpan={12}></td>
+                      <td colSpan={13}></td>
                     </tr>
                   </tfoot>
                 </table>

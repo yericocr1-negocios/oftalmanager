@@ -10,11 +10,14 @@ const menuCompleto = [
   { icon: '💰', label: 'Ventas diarias', href: '/ventas', key: 'ventas', roles: ['admin','vendedor'] },
   { icon: '🧾', label: 'Venta especializada', href: '/venta-especializada', key: 'venta_especializada', roles: ['admin','vendedor'] },
   { icon: '📊', label: 'Control de ventas', href: '/control-ventas', key: 'control_ventas', roles: ['admin','vendedor'] },
+  { icon: '🗓️', label: 'Cobranzas', href: '/cobranzas', key: 'cobranzas', roles: ['admin','doctor','vendedor','recepcion'] },
   { icon: '📦', label: 'Inventario', href: '/inventario', key: 'inventario', roles: ['admin','vendedor'] },
   { icon: '💳', label: 'Finanzas', href: '/finanzas', key: 'finanzas', roles: ['admin'] },
+  { icon: '💸', label: 'Control de gastos', href: '/control-gastos', key: 'control_gastos', roles: ['admin','doctor','vendedor','recepcion'] },
   { icon: '📈', label: 'Reportes', href: '/reportes', key: 'reportes', roles: ['admin'] },
   { icon: '🧾', label: 'Contabilidad', href: '/contabilidad', key: 'contabilidad', roles: ['admin'] },
   { icon: '📬', label: 'Envíos', href: '/envios', key: 'envios', roles: ['admin'] },
+  { icon: '🤖', label: 'Asistente virtual', href: '/asistente', key: 'asistente', roles: ['admin','doctor','vendedor','recepcion'] },
   { icon: '⚙️', label: 'Config', href: '/configuracion', key: 'configuracion', roles: ['admin'] },
 ]
 

@@ -1,10 +1,13 @@
 'use client'
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import EscanerCodigo from '../../components/EscanerCodigo'
 import { supabase, getEmpresaId, getSedeId } from '../../lib/supabase'
 import { buscarPorCodigo, redondear, soles } from '../../lib/productos'
 import { descargarGuiaPDF } from '../../lib/guiaPdf'
+import LectorDocumentoIA from '../../components/LectorDocumentoIA'
+import PlanCuotasEditor from '../../components/PlanCuotasEditor'
+import { useSedes, nombreSede, planCuotas, crearCuotasDeVenta, mapaNumeroCompra, CuotaPlan } from '../../lib/negocio'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 const hoyISO = () => new Date().toISOString().split('T')[0]
@@ -14,7 +17,7 @@ type Linea = { key: string, producto_id: string|null, codigo: string, nombre: st
 
 const CABECERA_VACIA = {
   cliente: '', ruc_dni: '', direccion: '', nombre_optica: '', encargado: '', ciudad: '',
-  vendedor: '', fecha_venta: hoyISO(), guia_factura: '', facturado_por: '',
+  vendedor: '', fecha_venta: hoyISO(), guia_factura: '', facturado_por: '', sede_id: '',
   tipo_pago: 'directo', metodo_pago: 'transferencia', num_cuotas: 2, envio: 0, comentarios: '', status: 'verde',
 }
 
@@ -45,6 +48,15 @@ export default function VentaEspecializada() {
   const [descuento, setDescuento] = useState<{ tipo: 'pct'|'total', valor: number }>({ tipo: 'pct', valor: 0 })
   const [guardando, setGuardando] = useState(false)
   const [ventaGuardada, setVentaGuardada] = useState<{ venta: any, items: any[] }|null>(null)
+  const sedes = useSedes()
+  const [numCompra, setNumCompra] = useState<Record<string, string>>({})
+  // Plan de cuotas editable (fecha y monto de cada cuota)
+  const [plan, setPlan] = useState<CuotaPlan[]>([])
+  const [planEditado, setPlanEditado] = useState(false)
+  const [lecturaIA, setLecturaIA] = useState<string[]>([])
+
+  // Si solo hay una sucursal, se elige sola
+  useEffect(() => { if (sedes.length === 1) setCab(c => c.sede_id ? c : { ...c, sede_id: sedes[0].id }) }, [sedes])
 
   useEffect(() => { iniciar() }, [])
 
@@ -77,6 +89,9 @@ export default function VentaEspecializada() {
       .order('created_at', { ascending: false }).limit(200)
     if (error) { console.error(error); return }
     setHistorial(data || [])
+    // N° de compra del cliente en el año (se cuenta sobre TODAS las ventas especializadas)
+    const { data: todas } = await supabase.from('ventas_especializadas').select('id, paciente_id, cliente, fecha_venta, created_at').eq('empresa_id', eid)
+    setNumCompra(mapaNumeroCompra(todas || []))
   }
 
   // ---------- Cliente ----------
@@ -150,14 +165,14 @@ export default function VentaEspecializada() {
   const costoTotal = redondear(lineas.reduce((s, l) => s + (l.cantidad || 0) * (l.costo || 0), 0))
   const margen = redondear(total - costoTotal - (Number(cab.envio) || 0))
 
-  const fechasCuotas = useMemo(() => {
-    if (cab.tipo_pago !== 'credito') return []
-    const base = new Date((cab.fecha_venta || hoyISO()) + 'T12:00:00')
-    return Array.from({ length: Math.max(1, cab.num_cuotas || 1) }, (_, i) => {
-      const d = new Date(base); d.setMonth(d.getMonth() + i + 1)
-      return d.toISOString().split('T')[0]
-    })
-  }, [cab.tipo_pago, cab.num_cuotas, cab.fecha_venta])
+  // Plan de cuotas: se reparte solo, salvo que el usuario (o la IA) lo haya editado
+  useEffect(() => {
+    if (cab.tipo_pago !== 'credito') return
+    if (planEditado) return
+    setPlan(planCuotas(total, plan.length || cab.num_cuotas || 2, cab.fecha_venta))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cab.tipo_pago, total, cab.fecha_venta, planEditado])
+  const fechasCuotas = cab.tipo_pago === 'credito' ? plan.map(p => p.fecha) : []
 
   // ---------- Guardar ----------
   const siguienteNumeroGuia = async () => {
@@ -178,6 +193,13 @@ export default function VentaEspecializada() {
     if (modoCliente === 'registrado' && !clienteSel) return 'Elige un cliente de la lista, o usa "Escribir datos" para llenarlo a mano'
     if (!cab.cliente.trim()) return 'Elige o escribe el cliente'
     if (!cab.vendedor) return 'Elige el vendedor'
+    if (sedes.length > 0 && !cab.sede_id) return 'Elige la sucursal que hizo la venta'
+    if (cab.tipo_pago === 'credito') {
+      if (plan.length === 0) return 'Indica las cuotas'
+      if (plan.some(p => !p.fecha)) return 'Todas las cuotas deben tener fecha'
+      const suma = plan.reduce((t, p) => t + (Number(p.monto) || 0), 0)
+      if (Math.abs(suma - total) > 0.05) return `La suma de las cuotas (S/ ${suma.toFixed(2)}) no coincide con el total (S/ ${total.toFixed(2)})`
+    }
     if (!cab.fecha_venta) return 'Elige la fecha'
     if (lineas.length === 0) return 'Agrega al menos un producto'
     if (lineas.some(l => !(l.cantidad > 0))) return 'Todas las cantidades deben ser mayores a 0'
@@ -230,7 +252,7 @@ export default function VentaEspecializada() {
     const fecha = cab.fecha_venta
     const venta: any = {
       empresa_id: empresaId,
-      sede_id: sedeId,
+      sede_id: cab.sede_id || sedeId,
       paciente_id: pacienteId,
       mes: meses[new Date(fecha + 'T12:00:00').getMonth()],
       cliente: cab.cliente.trim(),
@@ -281,20 +303,14 @@ export default function VentaEspecializada() {
     const avisos: string[] = []
     if (cab.tipo_pago === 'directo') {
       const { error: e } = await supabase.from('caja').insert([{
-        empresa_id: empresaId, sede_id: sedeId, paciente_id: venta.paciente_id,
+        empresa_id: empresaId, sede_id: venta.sede_id, paciente_id: venta.paciente_id,
         tipo: 'ingreso', concepto: `Venta especializada ${guia} - ${venta.cliente}`,
         monto: total, metodo_pago: cab.metodo_pago, cliente_nombre: venta.cliente,
         fecha: new Date().toISOString(),
       }])
       if (e) avisos.push('Caja: ' + e.message)
     } else {
-      const n = fechasCuotas.length
-      const base = Math.floor((total / n) * 100) / 100
-      const { error: e } = await supabase.from('cuotas_pago').insert(fechasCuotas.map((f, i) => ({
-        empresa_id: empresaId, paciente_id: venta.paciente_id, cliente_nombre: venta.cliente,
-        numero_cuota: i + 1, fecha_vencimiento: f, estado: 'pendiente',
-        monto: i === n - 1 ? redondear(total - base * (n - 1)) : base,
-      })))
+      const e = await crearCuotasDeVenta(leida, plan)
       if (e) avisos.push('Cuotas: ' + e.message)
     }
 
@@ -318,6 +334,73 @@ export default function VentaEspecializada() {
     setCab({ ...CABECERA_VACIA, fecha_venta: hoyISO(), facturado_por: empresa?.nombre || '' })
     setLineas([])
     setDescuento({ tipo: 'pct', valor: 0 })
+    setPlan([]); setPlanEditado(false); setLecturaIA([])
+    if (sedes.length === 1) setCab(c => ({ ...c, sede_id: sedes[0].id }))
+  }
+
+  // ---------- Lectura con IA (factura / guía de remisión) ----------
+  const normal = (x: any) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim()
+  const aplicarIA = (d: any) => {
+    const avisos: string[] = []
+    // 1) Cliente: se busca entre los registrados por RUC/DNI o nombre
+    const doc = String(d.cliente_ruc_dni || '').replace(/\D/g, '')
+    const cli = clientes.find(c => doc && (c.ruc === doc || c.dni === doc))
+      || clientes.find(c => d.cliente_razon_social && [`${c.nombres || ''} ${c.apellidos || ''}`, c.nombre_optica].some(n => normal(n) && normal(n) === normal(d.cliente_razon_social)))
+    if (cli) {
+      setModoCliente('registrado')
+      elegirCliente(cli)
+      avisos.push('Cliente reconocido: ' + `${cli.nombres || ''} ${cli.apellidos || ''}`.trim())
+    } else if (d.cliente_razon_social || doc) {
+      setModoCliente('manual'); setClienteSel(null)
+      setCab(prev => ({ ...prev, cliente: d.cliente_razon_social || '', ruc_dni: doc || '', direccion: d.cliente_direccion || '', nombre_optica: d.nombre_optica || '', ciudad: d.ciudad || '', encargado: '' }))
+      avisos.push('Cliente nuevo (no estaba registrado): revisa sus datos')
+    }
+    // 2) Cabecera
+    const vend = d.vendedor ? vendedores.map(v => `${v.nombres || ''} ${v.apellidos || ''}`.trim()).find(n => normal(n).includes(normal(d.vendedor)) || normal(d.vendedor).includes(normal(n))) : ''
+    const credito = /credit/i.test(String(d.forma_pago || '')) || (Array.isArray(d.cuotas) && d.cuotas.length > 0)
+    setCab(prev => ({
+      ...prev,
+      guia_factura: d.numero_documento || prev.guia_factura,
+      fecha_venta: /^\d{4}-\d{2}-\d{2}$/.test(d.fecha_emision || '') ? d.fecha_emision : prev.fecha_venta,
+      vendedor: vend || prev.vendedor,
+      tipo_pago: credito ? 'credito' : 'directo',
+      envio: Number(d.costo_envio) || prev.envio,
+      comentarios: [prev.comentarios, d.observaciones].filter(Boolean).join(' · '),
+    }))
+    // 3) Productos: se enlazan al inventario por código o nombre; si no existen quedan como línea libre
+    const items: any[] = Array.isArray(d.items) ? d.items.filter((it: any) => it && (it.descripcion || it.codigo)) : []
+    let sinInventario = 0
+    let nuevas: Linea[] = items.map((it: any) => {
+      const p = (it.codigo && buscarPorCodigo(productos, String(it.codigo))) || productos.find(x => normal(x.nombre) && normal(x.nombre) === normal(it.descripcion))
+      if (!p) sinInventario++
+      const cant = Number(it.cantidad) || 1
+      const precio = Number(it.precio_unitario) || (Number(it.importe) ? Number(it.importe) / cant : 0) || (p ? Number(p.precio) || 0 : 0)
+      return {
+        key: nuevaKey(), producto_id: p?.id || null, codigo: p?.codigo || it.codigo || '', nombre: p?.nombre || it.descripcion || 'Producto',
+        cantidad: cant, precio: redondear(precio), costo: p ? Number(p.costo) || 0 : 0,
+        stock: p && p.stock !== null && p.stock !== undefined ? Number(p.stock) : null,
+      }
+    })
+    const docTotal = Number(d.total) || 0
+    const suma = nuevas.reduce((t, l) => t + l.cantidad * l.precio, 0)
+    // Si la IA devolvió precios sin IGV (la suma da el total / 1.18), se les suma el IGV
+    if (docTotal > 0 && suma > 0 && Math.abs(suma * 1.18 - docTotal) < Math.abs(suma - docTotal) && Math.abs(suma * 1.18 - docTotal) < 1) {
+      nuevas = nuevas.map(l => ({ ...l, precio: redondear(l.precio * 1.18) }))
+    }
+    if (nuevas.length) setLineas(nuevas)
+    const nuevoSub = nuevas.reduce((t, l) => t + l.cantidad * l.precio, 0)
+    if (docTotal > 0 && Math.abs(nuevoSub - docTotal) > 0.05) setDescuento({ tipo: 'total', valor: redondear(docTotal) })
+    else setDescuento({ tipo: 'pct', valor: 0 })
+    // 4) Cuotas del documento
+    if (credito && Array.isArray(d.cuotas) && d.cuotas.length > 0) {
+      setPlan(d.cuotas.map((c: any) => ({ fecha: c.fecha || '', monto: Number(c.monto) || 0 })))
+      setPlanEditado(true)
+    } else {
+      setPlanEditado(false)
+    }
+    if (nuevas.length) avisos.push(`${nuevas.length} producto(s) leídos` + (sinInventario ? ` · ${sinInventario} no están en Inventario (no descontarán stock)` : ''))
+    if (d.tipo_documento || d.numero_documento) avisos.push(`${d.tipo_documento || 'Documento'} ${d.numero_documento || ''}`.trim())
+    setLecturaIA(avisos)
   }
 
   const pdfHistorial = (v: any) => {
@@ -360,7 +443,7 @@ export default function VentaEspecializada() {
                   <thead>
                     <tr className="border-b border-gray-800 text-xs text-gray-400 uppercase">
                       <th className="text-left px-4 py-3">Guía</th><th className="text-left px-4 py-3">Fecha</th>
-                      <th className="text-left px-4 py-3">Cliente</th><th className="text-left px-4 py-3">Vendedor</th>
+                      <th className="text-left px-4 py-3">Cliente</th><th className="text-left px-4 py-3">N° compra</th><th className="text-left px-4 py-3">Sucursal</th><th className="text-left px-4 py-3">Vendedor</th>
                       <th className="text-right px-4 py-3">Productos</th><th className="text-right px-4 py-3">Total</th>
                       <th className="px-4 py-3"></th>
                     </tr>
@@ -371,6 +454,8 @@ export default function VentaEspecializada() {
                         <td className="px-4 py-3 font-medium">{v.guia_factura || '-'}</td>
                         <td className="px-4 py-3 text-gray-300">{v.fecha_venta || '-'}</td>
                         <td className="px-4 py-3">{v.cliente}<span className="block text-xs text-gray-500">{v.nombre_optica || ''}</span></td>
+                        <td className="px-4 py-3"><span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full">{numCompra[v.id] || '-'}</span></td>
+                        <td className="px-4 py-3 text-gray-300">{nombreSede(sedes, v.sede_id)}</td>
                         <td className="px-4 py-3 text-gray-300">{v.vendedor || '-'}</td>
                         <td className="px-4 py-3 text-right text-gray-300">{v.cantidad || 0}</td>
                         <td className="px-4 py-3 text-right font-medium text-green-400">{soles(v.monto)}</td>
@@ -389,7 +474,7 @@ export default function VentaEspecializada() {
               <p className="text-sm text-gray-300 mb-4">
                 Guía <b>{ventaGuardada.venta.guia_factura}</b> · {ventaGuardada.venta.cliente} · {soles(ventaGuardada.venta.monto)}
               </p>
-              <p className="text-xs text-gray-400 mb-4">Se descontó el stock, aparece en Control de ventas, Contabilidad y en el historial del cliente{ventaGuardada.venta.tipo_pago === 'credito' ? ', y se crearon las cuotas por cobrar' : ', y se registró el ingreso en Caja'}.</p>
+              <p className="text-xs text-gray-400 mb-4">Se descontó el stock, aparece en Control de ventas, Contabilidad Reportes y en el historial del cliente{ventaGuardada.venta.tipo_pago === 'credito' ? ', y se crearon las cuotas en Cobranzas' : ', y se registró el ingreso en Caja'}.</p>
               <div className="flex gap-3">
                 <button onClick={() => descargarGuiaPDF(ventaGuardada.venta, ventaGuardada.items, empresa)} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm">⬇ Descargar PDF</button>
                 <button onClick={nuevaVenta} className="bg-gray-700 hover:bg-gray-600 text-white px-4 py-2 rounded-lg text-sm">+ Nueva venta</button>
@@ -398,6 +483,13 @@ export default function VentaEspecializada() {
           </div>
         ) : (
           <div className="p-4 md:p-8 space-y-4">
+            <LectorDocumentoIA tipo="venta" onDatos={aplicarIA} titulo="Rellenar con IA desde una factura o guía de remisión" />
+            {lecturaIA.length > 0 && (
+              <div className="bg-indigo-950/60 border border-indigo-800 rounded-xl px-4 py-3 text-xs text-indigo-200 space-y-0.5">
+                <p className="font-semibold">La IA llenó la venta. Verifica cada dato, edita lo necesario y luego guarda:</p>
+                {lecturaIA.map((a, i) => <p key={i}>• {a}</p>)}
+              </div>
+            )}
             {/* Cliente, vendedor, fecha */}
             <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
@@ -475,6 +567,14 @@ export default function VentaEspecializada() {
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Fecha *</label>
                   <input type="date" value={cab.fecha_venta} onChange={(e) => setCab({ ...cab, fecha_venta: e.target.value })} className={inputClass} />
+                </div>
+                <div>
+                  <label className="text-xs text-gray-400 mb-1 block">Sucursal *</label>
+                  <select value={cab.sede_id} onChange={(e) => setCab({ ...cab, sede_id: e.target.value })} className={inputClass}>
+                    <option value="">Seleccionar...</option>
+                    {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                  </select>
+                  {sedes.length === 0 && <p className="text-[11px] text-orange-400 mt-1">Registra tus sucursales en Configuración → Sedes.</p>}
                 </div>
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">N° guía / factura</label>
@@ -566,15 +666,13 @@ export default function VentaEspecializada() {
                         <option value="tarjeta">Tarjeta</option>
                       </select>
                     </div>
-                  ) : (
-                    <div>
-                      <label className="text-xs text-gray-400 mb-1 block">N° de cuotas</label>
-                      <input type="number" min={1} max={36} value={cab.num_cuotas} onChange={(e) => setCab({ ...cab, num_cuotas: Number(e.target.value) })} className={inputClass} />
-                    </div>
-                  )}
+                  ) : <div />}
                 </div>
-                {cab.tipo_pago === 'credito' && fechasCuotas.length > 0 && (
-                  <p className="text-xs text-gray-400">Vencimientos: {fechasCuotas.join(', ')} · {soles(total / fechasCuotas.length)} c/u aprox.</p>
+                {cab.tipo_pago === 'credito' && (
+                  <div className="bg-gray-950/50 border border-gray-800 rounded-lg p-3">
+                    <p className="text-xs text-gray-300 mb-2">Cuotas por cobrar <span className="text-gray-500">(aparecerán en Cobranzas, Finanzas, Contabilidad y en la ficha del cliente)</span></p>
+                    <PlanCuotasEditor total={total} plan={plan} fechaBase={cab.fecha_venta} onChange={(p) => { setPlan(p); setPlanEditado(true) }} />
+                  </div>
                 )}
                 <div className="grid grid-cols-2 gap-3">
                   <div>

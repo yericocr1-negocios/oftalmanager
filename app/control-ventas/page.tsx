@@ -3,6 +3,8 @@ import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
 import { igvIncluido } from '../../lib/igv'
+import PlanCuotasEditor from '../../components/PlanCuotasEditor'
+import { useSedes, nombreSede, mapaNumeroCompra, planCuotas, crearCuotasDeVenta, CuotaPlan, hoyISO } from '../../lib/negocio'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
@@ -26,11 +28,18 @@ export default function ControlVentas() {
   const [busquedaClienteNueva, setBusquedaClienteNueva] = useState('')
   const [clienteNuevaSeleccionado, setClienteNuevaSeleccionado] = useState<any>(null)
   const [mostrarDropdownNueva, setMostrarDropdownNueva] = useState(false)
-  const [filtros, setFiltros] = useState({ mes: 'todos', cliente: '', ciudad: '', vendedor: '', tipo_pago: '', status: '' })
+  const [filtros, setFiltros] = useState({ mes: 'todos', cliente: '', ciudad: '', vendedor: '', tipo_pago: '', status: '', sede: '' })
+  const sedes = useSedes()
+  const [vendedores, setVendedores] = useState<string[]>([])
+  const [cuotasPorVenta, setCuotasPorVenta] = useState<Record<string, { n: number, pagadas: number, monto: number, pagado: number }>>({})
+  const [planNueva, setPlanNueva] = useState<CuotaPlan[]>([])
+  const [generarPara, setGenerarPara] = useState<any>(null)
+  const [planGenerar, setPlanGenerar] = useState<CuotaPlan[]>([])
+  const numCompra = mapaNumeroCompra(ventas)
   const [nueva, setNueva] = useState({
     mes: meses[new Date().getMonth()], cliente: '', ruc_dni: '', ciudad: '', vendedor: '', monto: 0,
     cantidad: 1, facturado_por: '', fecha_venta: '', guia_factura: '', comentarios: '',
-    tipo_pago: 'directo', num_cuotas: 0, fechas_pago: '', status: 'verde', precio_costo: 0, envio: 0
+    tipo_pago: 'directo', num_cuotas: 0, fechas_pago: '', status: 'verde', precio_costo: 0, envio: 0, sede_id: ''
   })
 
   useEffect(() => { iniciar() }, [])
@@ -45,13 +54,34 @@ export default function ControlVentas() {
     setCargando(true)
     const ventasQuery = supabase.from('ventas_especializadas').select('*').order('created_at', { ascending: false })
     if (eid) ventasQuery.eq('empresa_id', eid)
-    const { data: ventasData } = await ventasQuery
+    const { data: ventasData, error: errV } = await ventasQuery
+    if (errV) alert('Error cargando ventas: ' + errV.message)
     setVentas(ventasData || [])
-    const clientesQuery = supabase.from('pacientes').select('id, nombres, apellidos, dni, ciudad').order('nombres')
+    await cargarCuotas(eid)
+    if (eid) {
+      const { data: eq } = await supabase.from('usuarios_empresas').select('nombres, apellidos').eq('empresa_id', eid).in('rol', ['vendedor', 'admin']).eq('activo', true)
+      setVendedores((eq || []).map((u: any) => `${u.nombres || ''} ${u.apellidos || ''}`.trim()).filter(Boolean))
+    }
+    const clientesQuery = supabase.from('pacientes').select('id, nombres, apellidos, dni, ruc, ciudad').order('nombres')
     if (eid) clientesQuery.eq('empresa_id', eid)
     const { data: clientesData } = await clientesQuery
     setClientes(clientesData || [])
     setCargando(false)
+  }
+
+  // Resumen de cuotas por venta (las cuotas viven en Cobranzas / Finanzas)
+  const cargarCuotas = async (eid: string|null) => {
+    if (!eid) return
+    const { data } = await supabase.from('cuotas_pago').select('venta_especializada_id, monto, monto_pagado')
+      .eq('empresa_id', eid).not('venta_especializada_id', 'is', null)
+    const acc: Record<string, { n: number, pagadas: number, monto: number, pagado: number }> = {}
+    for (const c of (data || [])) {
+      const k = c.venta_especializada_id
+      acc[k] = acc[k] || { n: 0, pagadas: 0, monto: 0, pagado: 0 }
+      acc[k].n++; acc[k].monto += Number(c.monto) || 0; acc[k].pagado += Number(c.monto_pagado) || 0
+      if ((Number(c.monto_pagado) || 0) >= (Number(c.monto) || 0) - 0.009) acc[k].pagadas++
+    }
+    setCuotasPorVenta(acc)
   }
 
   const clientesFiltradosTabla = (texto: string) => clientes.filter(c =>
@@ -72,6 +102,7 @@ export default function ControlVentas() {
       (filtros.vendedor === '' || (v.vendedor || '').toLowerCase().includes(filtros.vendedor.toLowerCase())) &&
       (filtros.tipo_pago === '' || v.tipo_pago === filtros.tipo_pago) &&
       (filtros.status === '' || v.status === filtros.status) &&
+      (filtros.sede === '' || v.sede_id === filtros.sede) &&
       (busqueda === '' || (v.cliente || '').toLowerCase().includes(busqueda.toLowerCase()) || (v.ciudad || '').toLowerCase().includes(busqueda.toLowerCase()))
     )
   })
@@ -84,20 +115,30 @@ export default function ControlVentas() {
   const getMargen = (v: any) => ((getPrecioUnitario(v) - (v.precio_costo || 0)) * (v.cantidad || 1)) - (v.envio || 0)
 
   const editarCampo = async (id: string, campo: string, valor: any) => {
-    setVentas(ventas.map(v => v.id === id ? { ...v, [campo]: valor } : v))
-    await supabase.from('ventas_especializadas').update({ [campo]: valor }).eq('id', id)
+    setVentas(prev => prev.map(v => v.id === id ? { ...v, [campo]: valor } : v))
+    const { error } = await supabase.from('ventas_especializadas').update({ [campo]: valor }).eq('id', id)
+    if (error) { alert('No se guardó el cambio: ' + error.message); return }
+    // Mantener sincronizadas sus cuotas por cobrar (Cobranzas)
+    const sync: Record<string, string> = { sede_id: 'sede_id', guia_factura: 'guia_factura', cliente: 'cliente_nombre', ciudad: 'ciudad' }
+    if (sync[campo] && cuotasPorVenta[id]) {
+      await supabase.from('cuotas_pago').update({ [sync[campo]]: valor || null }).eq('venta_especializada_id', id)
+    }
   }
 
   const eliminarVenta = async (id: string) => {
-    if (!confirm('¿Eliminar esta venta?')) return
-    await supabase.from('ventas_especializadas').delete().eq('id', id)
+    const c = cuotasPorVenta[id]
+    if (!confirm('¿Eliminar esta venta?' + (c ? `\n\nTambién se eliminarán sus ${c.n} cuota(s) en Cobranzas.` : ''))) return
+    const { error } = await supabase.from('ventas_especializadas').delete().eq('id', id)
+    if (error) { alert('No se pudo eliminar: ' + error.message); return }
     setVentas(ventas.filter(v => v.id !== id))
   }
 
   const seleccionarClienteTabla = (ventaId: string, cliente: any) => {
     const nombre = cliente.nombres + ' ' + cliente.apellidos
-    setVentas(ventas.map(v => v.id === ventaId ? { ...v, cliente: nombre, ruc_dni: cliente.dni || '', ciudad: cliente.ciudad || '' } : v))
-    supabase.from('ventas_especializadas').update({ cliente: nombre, ruc_dni: cliente.dni || '', ciudad: cliente.ciudad || '' }).eq('id', ventaId)
+    const cambios = { cliente: nombre, ruc_dni: cliente.ruc || cliente.dni || '', ciudad: cliente.ciudad || '', paciente_id: cliente.id }
+    setVentas(ventas.map(v => v.id === ventaId ? { ...v, ...cambios } : v))
+    supabase.from('ventas_especializadas').update(cambios).eq('id', ventaId).then(({ error }) => { if (error) alert('No se guardó el cliente: ' + error.message) })
+    if (cuotasPorVenta[ventaId]) supabase.from('cuotas_pago').update({ cliente_nombre: nombre, paciente_id: cliente.id, ciudad: cliente.ciudad || null }).eq('venta_especializada_id', ventaId).then(() => {})
     setMostrarDropdownTabla(null)
     setBusquedaClienteTabla({})
   }
@@ -106,13 +147,42 @@ export default function ControlVentas() {
     setClienteNuevaSeleccionado(cliente)
     setBusquedaClienteNueva('')
     setMostrarDropdownNueva(false)
-    setNueva({...nueva, cliente: cliente.nombres + ' ' + cliente.apellidos, ruc_dni: cliente.dni || '', ciudad: cliente.ciudad || ''})
+    setNueva({...nueva, cliente: cliente.nombres + ' ' + cliente.apellidos, ruc_dni: cliente.ruc || cliente.dni || '', ciudad: cliente.ciudad || ''})
+  }
+
+  const abrirNueva = () => {
+    setNueva(n => ({ ...n, fecha_venta: n.fecha_venta || hoyISO(), sede_id: n.sede_id || (sedes.length === 1 ? sedes[0].id : '') }))
+    setPlanNueva([])
+    setMostrarNueva(true)
+  }
+
+  // Ventas antiguas a crédito sin cuotas: generarlas para que aparezcan en Cobranzas
+  const abrirGenerarCuotas = (v: any) => {
+    setGenerarPara(v)
+    setPlanGenerar(planCuotas(Number(v.monto) || 0, v.num_cuotas || 2, v.fecha_venta || hoyISO()))
+  }
+  const guardarCuotasGeneradas = async () => {
+    if (!generarPara) return
+    if (planGenerar.some(p => !p.fecha)) { alert('Todas las cuotas deben tener fecha'); return }
+    const err = await crearCuotasDeVenta(generarPara, planGenerar)
+    if (err) { alert('No se crearon las cuotas: ' + err.message); return }
+    await editarCampo(generarPara.id, 'num_cuotas', planGenerar.length)
+    await editarCampo(generarPara.id, 'fechas_pago', planGenerar.map(p => p.fecha).join(', '))
+    setGenerarPara(null)
+    cargarCuotas(empresaId)
   }
 
   const guardarNueva = async () => {
     if (!nueva.cliente && !clienteNuevaSeleccionado) { alert('Ingresa el nombre del cliente'); return }
     if (!nueva.monto) { alert('Ingresa el monto'); return }
     if (!empresaId) { alert('Error: no se encontro la empresa'); return }
+    if (sedes.length > 0 && !nueva.sede_id) { alert('Elige la sucursal que hizo la venta'); return }
+    if (!nueva.fecha_venta) { alert('Elige la fecha de la venta'); return }
+    if (nueva.tipo_pago === 'credito') {
+      if (planNueva.length === 0 || planNueva.some(p => !p.fecha)) { alert('Completa las fechas de las cuotas'); return }
+      const suma = planNueva.reduce((t, p) => t + (Number(p.monto) || 0), 0)
+      if (Math.abs(suma - nueva.monto) > 0.05) { alert(`La suma de las cuotas (S/ ${suma.toFixed(2)}) no coincide con el monto (S/ ${nueva.monto.toFixed(2)})`); return }
+    }
 
     const precioUnitario = nueva.cantidad > 0 ? nueva.monto / nueva.cantidad : 0
     const margen = ((precioUnitario - (nueva.precio_costo || 0)) * (nueva.cantidad || 1)) - (nueva.envio || 0)
@@ -122,7 +192,8 @@ export default function ControlVentas() {
 
     const { data, error } = await supabase.from('ventas_especializadas').insert([{
       empresa_id: empresaId,
-      mes: nueva.mes,
+      mes: nueva.fecha_venta ? meses[new Date(nueva.fecha_venta + 'T12:00:00').getMonth()] : nueva.mes,
+      sede_id: nueva.sede_id || null,
       cliente: clienteNombre,
       ruc_dni: nueva.ruc_dni,
       ciudad: nueva.ciudad,
@@ -134,8 +205,8 @@ export default function ControlVentas() {
       guia_factura: nueva.guia_factura,
       comentarios: nueva.comentarios,
       tipo_pago: nueva.tipo_pago,
-      num_cuotas: nueva.num_cuotas,
-      fechas_pago: nueva.fechas_pago,
+      num_cuotas: nueva.tipo_pago === 'credito' ? planNueva.length : 0,
+      fechas_pago: nueva.tipo_pago === 'credito' ? planNueva.map(p => p.fecha).join(', ') : '',
       status: nueva.status,
       precio_costo: nueva.precio_costo || 0,
       precio_unitario: precioUnitario,
@@ -146,13 +217,21 @@ export default function ControlVentas() {
 
     if (error) { alert('Error: ' + error.message); return }
 
+    // Crédito: se crean sus cuotas por cobrar (Cobranzas, Finanzas, ficha del cliente)
+    if (nueva.tipo_pago === 'credito') {
+      const errC = await crearCuotasDeVenta(data, planNueva)
+      if (errC) alert('La venta se guardó, pero no se crearon las cuotas: ' + errC.message)
+      cargarCuotas(empresaId)
+    }
+
     // ventas_especializadas es la única fuente de verdad:
     // Contabilidad > Ventas ya lee de esta misma tabla, no hay doble escritura.
     setVentas([data, ...ventas])
     setMostrarNueva(false)
     setClienteNuevaSeleccionado(null)
     setBusquedaClienteNueva('')
-    setNueva({ mes: meses[new Date().getMonth()], cliente: '', ruc_dni: '', ciudad: '', vendedor: '', monto: 0, cantidad: 1, facturado_por: '', fecha_venta: '', guia_factura: '', comentarios: '', tipo_pago: 'directo', num_cuotas: 0, fechas_pago: '', status: 'verde', precio_costo: 0, envio: 0 })
+    setNueva({ mes: meses[new Date().getMonth()], cliente: '', ruc_dni: '', ciudad: '', vendedor: '', monto: 0, cantidad: 1, facturado_por: '', fecha_venta: '', guia_factura: '', comentarios: '', tipo_pago: 'directo', num_cuotas: 0, fechas_pago: '', status: 'verde', precio_costo: 0, envio: 0, sede_id: '' })
+    setPlanNueva([])
   }
 
   const escapeCSV = (val: any) => {
@@ -162,9 +241,9 @@ export default function ControlVentas() {
   }
 
   const descargarCSV = () => {
-    const headers = ['Mes','Cliente','RUC/DNI','Ciudad','Vendedor','Monto','Cantidad','Precio Unit.','Costo','Envio','Margen','Facturado por','Fecha venta','Guia/Factura','Comentarios','Tipo pago','Cuotas','Fechas pago','Status']
+    const headers = ['N° compra','Sucursal','Mes','Cliente','RUC/DNI','Ciudad','Vendedor','Monto','Cantidad','Precio Unit.','Costo','Envio','Margen','Facturado por','Fecha venta','Guia/Factura','Comentarios','Tipo pago','Cuotas','Fechas pago','Status']
     const rows = filtradas.map(v => [
-      v.mes||'', v.cliente||'', v.ruc_dni||'', v.ciudad||'', v.vendedor||'',
+      numCompra[v.id]||'', nombreSede(sedes, v.sede_id), v.mes||'', v.cliente||'', v.ruc_dni||'', v.ciudad||'', v.vendedor||'',
       v.monto||0, v.cantidad||0, getPrecioUnitario(v).toFixed(2),
       v.precio_costo||0, v.envio||0, getMargen(v).toFixed(2),
       v.facturado_por||'', v.fecha_venta||'', v.guia_factura||'', v.comentarios||'',
@@ -198,13 +277,13 @@ export default function ControlVentas() {
           <div className="flex gap-2">
             <button onClick={() => setMostrarFiltros(!mostrarFiltros)} className={'px-3 py-2 rounded-lg text-xs md:text-sm ' + (mostrarFiltros ? 'bg-blue-600 text-white' : 'bg-gray-700 hover:bg-gray-600 text-white')}>🔍</button>
             <button onClick={descargarCSV} className="bg-gray-700 hover:bg-gray-600 text-white px-3 py-2 rounded-lg text-xs hidden md:block">⬇</button>
-            <button onClick={() => setMostrarNueva(true)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm">+ Nueva</button>
+            <button onClick={abrirNueva} className="bg-blue-600 hover:bg-blue-700 text-white px-3 md:px-4 py-2 rounded-lg text-xs md:text-sm">+ Nueva</button>
           </div>
         </div>
 
         {mostrarFiltros && (
           <div className="border-b border-gray-800 px-4 md:px-6 py-4 bg-gray-900">
-            <div className="grid grid-cols-2 md:grid-cols-7 gap-2">
+            <div className="grid grid-cols-2 md:grid-cols-8 gap-2">
               <select value={filtros.mes} onChange={(e) => setFiltros({...filtros, mes: e.target.value})} className="bg-gray-800 border border-gray-700 rounded-lg px-2 py-2 text-xs text-white focus:outline-none col-span-2 md:col-span-1">
                 <option value="todos">Todos los meses</option>
                 {meses.map(m => <option key={m} value={m}>{m}</option>)}
@@ -223,7 +302,11 @@ export default function ControlVentas() {
                 <option value="naranja">Naranja</option>
                 <option value="rojo">Rojo</option>
               </select>
-              <button onClick={() => setFiltros({ mes: 'todos', cliente: '', ciudad: '', vendedor: '', tipo_pago: '', status: '' })} className="bg-gray-700 hover:bg-gray-600 text-white px-3 py-2 rounded-lg text-xs">Limpiar</button>
+              <select value={filtros.sede} onChange={(e) => setFiltros({...filtros, sede: e.target.value})} className="bg-gray-800 border border-gray-700 rounded-lg px-2 py-2 text-xs text-white focus:outline-none">
+                <option value="">Sucursal</option>
+                {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+              </select>
+              <button onClick={() => setFiltros({ mes: 'todos', cliente: '', ciudad: '', vendedor: '', tipo_pago: '', status: '', sede: '' })} className="bg-gray-700 hover:bg-gray-600 text-white px-3 py-2 rounded-lg text-xs">Limpiar</button>
             </div>
           </div>
         )}
@@ -235,7 +318,9 @@ export default function ControlVentas() {
             <table className="w-full text-sm border-collapse min-w-max">
               <thead>
                 <tr className="bg-gray-800">
+                  <th className={thClass}>N° compra</th>
                   <th className={thClass}>Mes</th>
+                  <th className={thClass}>Sucursal</th>
                   <th className={thClass}>Cliente</th>
                   <th className={thClass}>RUC/DNI</th>
                   <th className={thClass}>Ciudad</th>
@@ -253,18 +338,28 @@ export default function ControlVentas() {
                   <th className={thClass}>Tipo pago</th>
                   <th className={thClass}>Cuotas</th>
                   <th className={thClass}>Fechas pago</th>
+                  <th className={thClass}>Cobranza</th>
                   <th className={thClass}>Status</th>
                   <th className={thClass}></th>
                 </tr>
               </thead>
               <tbody>
                 {filtradas.length === 0 ? (
-                  <tr><td colSpan={20} className="px-4 py-12 text-center text-gray-400 text-sm">No hay ventas registradas</td></tr>
+                  <tr><td colSpan={23} className="px-4 py-12 text-center text-gray-400 text-sm">No hay ventas registradas</td></tr>
                 ) : filtradas.map((v) => (
                   <tr key={v.id} className="hover:bg-gray-800 border border-gray-700">
+                    <td className="px-2 py-2 border border-gray-700 text-center">
+                      <span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full whitespace-nowrap">{numCompra[v.id] || '-'}</span>
+                    </td>
                     <td className="px-2 py-2 border border-gray-700">
                       <select value={v.mes || ''} onChange={(e) => editarCampo(v.id, 'mes', e.target.value)} className="bg-transparent text-white text-xs w-full focus:outline-none">
                         {meses.map(m => <option key={m} value={m}>{m}</option>)}
+                      </select>
+                    </td>
+                    <td className="px-2 py-2 border border-gray-700">
+                      <select value={v.sede_id || ''} onChange={(e) => editarCampo(v.id, 'sede_id', e.target.value || null)} className="bg-transparent text-white text-xs w-full focus:outline-none min-w-24">
+                        <option value="" className="bg-gray-800">—</option>
+                        {sedes.map(s => <option key={s.id} value={s.id} className="bg-gray-800">{s.nombre}</option>)}
                       </select>
                     </td>
                     <td className="px-2 py-2 border border-gray-700 relative">
@@ -318,6 +413,16 @@ export default function ControlVentas() {
                       {v.tipo_pago === 'credito' ? <input type="number" value={v.num_cuotas || 0} onChange={(e) => editarCampo(v.id, 'num_cuotas', Number(e.target.value))} className="bg-transparent text-white text-xs w-12 focus:outline-none" /> : <span className="text-gray-500 text-xs">-</span>}
                     </td>
                     <td className="px-2 py-2 border border-gray-700"><input value={v.fechas_pago || ''} onChange={(e) => editarCampo(v.id, 'fechas_pago', e.target.value)} className="bg-transparent text-white text-xs w-full focus:outline-none min-w-24" /></td>
+                    <td className="px-2 py-2 border border-gray-700 whitespace-nowrap">
+                      {cuotasPorVenta[v.id] ? (
+                        <a href={'/cobranzas?venta=' + v.id} className="block min-w-28" title="Ver en Cobranzas">
+                          <span className="text-xs text-gray-200">{cuotasPorVenta[v.id].pagadas}/{cuotasPorVenta[v.id].n} pagadas</span>
+                          <span className="block h-1.5 bg-gray-700 rounded mt-1 overflow-hidden"><span className="block h-full bg-green-500" style={{ width: Math.min(100, cuotasPorVenta[v.id].pagado / Math.max(cuotasPorVenta[v.id].monto, 0.01) * 100) + '%' }} /></span>
+                        </a>
+                      ) : v.tipo_pago === 'credito' ? (
+                        <button onClick={() => abrirGenerarCuotas(v)} className="text-xs text-orange-300 hover:text-orange-200">+ Crear cuotas</button>
+                      ) : <span className="text-gray-500 text-xs">Contado</span>}
+                    </td>
                     <td className="px-2 py-2 border border-gray-700">
                       <select value={v.status || 'verde'} onChange={(e) => editarCampo(v.id, 'status', e.target.value)} className={'text-xs px-2 py-1 rounded-full border-0 cursor-pointer text-white ' + statusColors[v.status || 'verde']}>
                         <option value="verde">Verde</option>
@@ -333,10 +438,10 @@ export default function ControlVentas() {
               </tbody>
               <tfoot>
                 <tr className="bg-gray-800 font-bold">
-                  <td colSpan={5} className="px-3 py-3 text-sm border border-gray-700">TOTAL</td>
+                  <td colSpan={7} className="px-3 py-3 text-sm border border-gray-700">TOTAL</td>
                   <td className="px-3 py-3 text-sm text-green-400 border border-gray-700">S/ {totalMonto.toLocaleString()}</td>
                   <td className="px-3 py-3 text-sm text-blue-400 border border-gray-700">{totalCantidad}</td>
-                  <td colSpan={13} className="border border-gray-700"></td>
+                  <td colSpan={14} className="border border-gray-700"></td>
                 </tr>
               </tfoot>
             </table>
@@ -385,6 +490,13 @@ export default function ControlVentas() {
                   )}
                 </div>
               </div>
+              <div>
+                <label className="text-xs text-gray-400 mb-1 block">Sucursal que hizo la venta *</label>
+                <select value={nueva.sede_id} onChange={(e) => setNueva({...nueva, sede_id: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500">
+                  <option value="">Seleccionar...</option>
+                  {sedes.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
+                </select>
+              </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">RUC / DNI</label>
@@ -398,7 +510,8 @@ export default function ControlVentas() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Vendedor</label>
-                  <input type="text" value={nueva.vendedor} onChange={(e) => setNueva({...nueva, vendedor: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                  <input type="text" list="lista-vendedores" value={nueva.vendedor} onChange={(e) => setNueva({...nueva, vendedor: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                  <datalist id="lista-vendedores">{vendedores.map(v => <option key={v} value={v} />)}</datalist>
                 </div>
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Monto S/</label>
@@ -471,17 +584,15 @@ export default function ControlVentas() {
                     <option value="rojo">Rojo</option>
                   </select>
                 </div>
-                {nueva.tipo_pago === 'credito' && (
-                  <div>
-                    <label className="text-xs text-gray-400 mb-1 block">Numero de cuotas</label>
-                    <input type="number" min={2} value={nueva.num_cuotas || 2} onChange={(e) => setNueva({...nueva, num_cuotas: Number(e.target.value)})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
-                  </div>
-                )}
               </div>
               {nueva.tipo_pago === 'credito' && (
-                <div>
-                  <label className="text-xs text-gray-400 mb-1 block">Fechas de pago</label>
-                  <input type="text" placeholder="ej: 01/04/2025, 01/05/2025" value={nueva.fechas_pago} onChange={(e) => setNueva({...nueva, fechas_pago: e.target.value})} className="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-500" />
+                <div className="bg-gray-950/50 border border-gray-800 rounded-lg p-3">
+                  <p className="text-xs text-gray-300 mb-2">Cuotas y fechas de pago <span className="text-gray-500">(se crean en Cobranzas automáticamente)</span></p>
+                  {planNueva.length === 0 ? (
+                    <button type="button" onClick={() => setPlanNueva(planCuotas(nueva.monto, 2, nueva.fecha_venta || hoyISO()))} className="text-xs bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded-lg">Generar cuotas</button>
+                  ) : (
+                    <PlanCuotasEditor total={nueva.monto} plan={planNueva} fechaBase={nueva.fecha_venta || hoyISO()} onChange={setPlanNueva} />
+                  )}
                 </div>
               )}
               <div>
@@ -492,6 +603,20 @@ export default function ControlVentas() {
             <div className="flex gap-3 mt-6">
               <button onClick={() => setMostrarNueva(false)} className="flex-1 bg-gray-800 hover:bg-gray-700 text-white py-2 rounded-lg text-sm">Cancelar</button>
               <button onClick={guardarNueva} className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-lg text-sm font-medium">Guardar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {generarPara && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gray-900 border border-gray-700 rounded-xl p-6 w-full max-w-lg">
+            <h3 className="text-lg font-semibold mb-1">Crear cuotas por cobrar</h3>
+            <p className="text-xs text-gray-400 mb-4">{generarPara.cliente} · {generarPara.guia_factura || 'sin guía'} · S/ {Number(generarPara.monto || 0).toFixed(2)}</p>
+            <PlanCuotasEditor total={Number(generarPara.monto) || 0} plan={planGenerar} fechaBase={generarPara.fecha_venta || hoyISO()} onChange={setPlanGenerar} />
+            <div className="flex gap-3 mt-5">
+              <button onClick={() => setGenerarPara(null)} className="flex-1 bg-gray-800 hover:bg-gray-700 py-2 rounded-lg text-sm">Cancelar</button>
+              <button onClick={guardarCuotasGeneradas} className="flex-1 bg-blue-600 hover:bg-blue-700 py-2 rounded-lg text-sm font-medium">Crear cuotas</button>
             </div>
           </div>
         </div>
