@@ -28,9 +28,9 @@ const permisosModulos = [
 
 const permisosDefault: Record<string, string[]> = {
   admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','cobranzas','inventario','finanzas','control_gastos','reportes','contabilidad','envios','asistente','tributario','configuracion'],
-  doctor: ['dashboard','pacientes','agenda'],
-  vendedor: ['dashboard','pacientes','ventas','venta_especializada','control_ventas','inventario'],
-  recepcion: ['dashboard','pacientes','agenda'],
+  doctor: ['dashboard','pacientes','agenda','cobranzas','control_gastos','asistente'],
+  vendedor: ['dashboard','pacientes','ventas','venta_especializada','control_ventas','inventario','cobranzas','control_gastos','asistente'],
+  recepcion: ['dashboard','pacientes','agenda','cobranzas','control_gastos','asistente'],
 }
 
 export default function Configuracion() {
