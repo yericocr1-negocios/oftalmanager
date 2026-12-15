@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react'
 import Sidebar from '../../components/Sidebar'
 import { supabase, getEmpresaId } from '../../lib/supabase'
+import { mapaNumeroCompra } from '../../lib/numeroCompra'
 
 const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre']
 
@@ -85,7 +86,10 @@ export default function Reportes() {
       esp = esp.filter(v => (v.cliente || '').toLowerCase().includes(filtroCliente.toLowerCase()))
       caja = caja.filter(v => (v.cliente_nombre || '').toLowerCase().includes(filtroCliente.toLowerCase()))
     }
-    if (filtroSede) caja = caja.filter(v => v.sede_id === filtroSede)
+    if (filtroSede) {
+      caja = caja.filter(v => v.sede_id === filtroSede)
+      esp = esp.filter(v => v.sede_id === filtroSede)
+    }
 
     return { esp, caja }
   }
@@ -125,6 +129,7 @@ export default function Reportes() {
       if (modoDetalle === 'ciudad') key = v.ciudad || 'Sin ciudad'
       else if (modoDetalle === 'doctor') key = v.facturado_por || 'Sin doctor'
       else if (modoDetalle === 'cliente') key = v.cliente || 'Sin cliente'
+      else if (modoDetalle === 'sucursal') key = sedes.find((s: any) => s.id === v.sede_id)?.nombre || 'Sin sucursal'
       else key = v.vendedor || 'Sin vendedor'
       if (!acc[key]) acc[key] = { nombre: key, ventas: 0, monto: 0 }
       acc[key].ventas++
@@ -147,6 +152,8 @@ export default function Reportes() {
       acc[k].tx++
     }
     for (const v of cajaF) {
+      // Evita contar dos veces: las ventas especializadas y sus cobros de cuotas ya están arriba
+      if (v.cuota_id || String(v.concepto || '').startsWith('Venta especializada')) continue
       const k = (v.cliente_nombre || '').trim()
       if (!k) continue
       if (!acc[k]) acc[k] = { nombre: k, total: 0, tx: 0 }
@@ -246,9 +253,9 @@ export default function Reportes() {
                       {doctoresOpts.map((d: any) => <option key={d} value={d}>{d}</option>)}
                     </select>
                   )}
-                  {sedes.length > 1 && (
+                  {sedes.length > 0 && (
                     <select value={filtroSede} onChange={e => setFiltroSede(e.target.value)} className="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1.5 text-sm text-white focus:outline-none">
-                      <option value="">Todas las sedes</option>
+                      <option value="">Todas las sucursales</option>
                       {sedes.map((s: any) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
                     </select>
                   )}
@@ -303,10 +310,10 @@ export default function Reportes() {
                 <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6">
                   <div className="flex justify-between items-center mb-4">
                     <h3 className="font-semibold text-sm md:text-base">
-                      Por {modoDetalle === 'ciudad' ? 'ciudad' : modoDetalle === 'doctor' ? 'doctor' : modoDetalle === 'cliente' ? 'cliente' : 'vendedor'}
+                      Por {modoDetalle}
                     </h3>
                     <div className="flex gap-1 flex-wrap justify-end">
-                      {['vendedor', 'ciudad', 'doctor', 'cliente'].map(modo => (
+                      {['vendedor', 'sucursal', 'ciudad', 'doctor', 'cliente'].map(modo => (
                         <button key={modo} onClick={() => setModoDetalle(modo)} className={'px-2 py-1 rounded-lg text-xs ' + (modoDetalle === modo ? 'bg-blue-600 text-white' : 'bg-gray-800 text-gray-400')}>
                           {modo.charAt(0).toUpperCase() + modo.slice(1)}
                         </button>
@@ -459,6 +466,35 @@ export default function Reportes() {
               </div>
             </>
           )}
+
+          {!cargando && espF.length > 0 && (() => {
+            const num = mapaNumeroCompra(espData)
+            const ultimas = [...espF].sort((a, b) => String(b.fecha_venta || '').localeCompare(String(a.fecha_venta || ''))).slice(0, 15)
+            return (
+              <div className="bg-gray-900 border border-gray-800 rounded-xl p-4 md:p-6 mt-6 overflow-x-auto">
+                <h3 className="font-semibold mb-3">Últimas ventas especializadas</h3>
+                <table className="w-full min-w-max text-sm">
+                  <thead><tr className="text-xs text-gray-400 uppercase border-b border-gray-800">
+                    {['Fecha', 'N° compra', 'Cliente', 'Ciudad', 'Sucursal', 'Vendedor', 'Guía / factura', 'Monto'].map(h => <th key={h} className="text-left py-2 pr-4">{h}</th>)}
+                  </tr></thead>
+                  <tbody>
+                    {ultimas.map(v => (
+                      <tr key={v.id} className="border-b border-gray-800">
+                        <td className="py-2 pr-4 text-gray-300">{v.fecha_venta || '-'}</td>
+                        <td className="py-2 pr-4"><span className="text-xs bg-blue-900/60 text-blue-200 px-2 py-0.5 rounded-full">{num[v.id] || '-'}</span></td>
+                        <td className="py-2 pr-4">{v.cliente || '-'}</td>
+                        <td className="py-2 pr-4 text-gray-300">{v.ciudad || '-'}</td>
+                        <td className="py-2 pr-4 text-gray-300">{sedes.find((s: any) => s.id === v.sede_id)?.nombre || '-'}</td>
+                        <td className="py-2 pr-4 text-gray-300">{v.vendedor || '-'}</td>
+                        <td className="py-2 pr-4 text-gray-300">{v.guia_factura || '-'}</td>
+                        <td className="py-2 pr-4 text-green-400 font-semibold">S/ {Number(v.monto || 0).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          })()}
         </div>
       </div>
     </div>

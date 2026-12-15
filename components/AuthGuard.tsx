@@ -8,6 +8,9 @@ const ROUTE_MODULE_MAP: Record<string, string> = {
   '/ventas': 'ventas',
   '/venta-especializada': 'venta_especializada',
   '/control-ventas': 'control_ventas',
+  '/cobranzas': 'cobranzas',
+  '/control-gastos': 'control_gastos',
+  '/asistente': 'asistente',
   '/inventario': 'inventario',
   '/finanzas': 'finanzas',
   '/reportes': 'reportes',
@@ -18,7 +21,7 @@ const ROUTE_MODULE_MAP: Record<string, string> = {
 }
 
 const PERMISOS_DEFAULT: Record<string, string[]> = {
-  admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','inventario','finanzas','reportes','contabilidad','envios','tributario','configuracion'],
+  admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','cobranzas','inventario','finanzas','control_gastos','reportes','contabilidad','envios','asistente','tributario','configuracion'],
   doctor: ['dashboard','pacientes','agenda'],
   vendedor: ['dashboard','pacientes','ventas','venta_especializada','control_ventas','inventario'],
   recepcion: ['dashboard','pacientes','agenda'],
