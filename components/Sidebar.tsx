@@ -14,6 +14,7 @@ const menuCompleto = [
   { icon: '📦', label: 'Inventario', href: '/inventario', key: 'inventario', roles: ['admin','vendedor'] },
   { icon: '💳', label: 'Finanzas', href: '/finanzas', key: 'finanzas', roles: ['admin'] },
   { icon: '💸', label: 'Control de gastos', href: '/control-gastos', key: 'control_gastos', roles: ['admin','doctor','vendedor','recepcion'] },
+  { icon: '📁', label: 'Documentos', href: '/documentos', key: 'documentos', roles: ['admin'] },
   { icon: '📈', label: 'Reportes', href: '/reportes', key: 'reportes', roles: ['admin'] },
   { icon: '🧾', label: 'Contabilidad', href: '/contabilidad', key: 'contabilidad', roles: ['admin'] },
   { icon: '📬', label: 'Envíos', href: '/envios', key: 'envios', roles: ['admin'] },
