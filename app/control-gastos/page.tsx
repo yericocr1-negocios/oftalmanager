@@ -10,6 +10,7 @@ import VistaCalendario from '../../components/gastos/VistaCalendario'
 import VistaTabla from '../../components/gastos/VistaTabla'
 import VistaPrestamos from '../../components/gastos/VistaPrestamos'
 import FormPrestamo, { CAMPOS_PRESTAMO } from '../../components/gastos/FormPrestamo'
+import DetallePrestamo from '../../components/gastos/DetallePrestamo'
 import { supabase, getEmpresaId } from '../../lib/supabase'
 import { useSedes, nombreSede, soles, fechaCorta, hoyISO, r2, METODOS_PAGO, MESES } from '../../lib/negocio'
 import { CATEGORIAS_GASTO, categoriaPorKey, ACENTO, CampoGasto, CuotaPrestamo, estaPagadoGasto, saldoGasto, totalGasto, pagadoGasto, etiquetaGasto, sumarMesesISO } from '../../lib/gastos'
@@ -55,6 +56,7 @@ export default function ControlGastos() {
   const [crono, setCrono] = useState<CuotaPrestamo[]>([])
   const [guardando, setGuardando] = useState(false)
   const [pagando, setPagando] = useState<any>(null)
+  const [prestamoSel, setPrestamoSel] = useState<string | null>(null)
   const [celebrar, setCelebrar] = useState<{ m: string, d?: string } | null>(null)
   const [recienPagado, setRecienPagado] = useState<string | null>(null)
   const finCelebrar = useCallback(() => setCelebrar(null), [])
@@ -224,6 +226,7 @@ export default function ControlGastos() {
     }
     let error: any = null
     let pagadoAhora: any = null
+    let nuevoPrestamo: string | null = null
     if (form.id) {
       const ant = gastos.find(g => g.id === form.id)
       const pend = r2(Number(form.total) - (Number(ant?.pagado) || 0))
@@ -237,12 +240,16 @@ export default function ControlGastos() {
       detalle.fecha_fin = crono[n - 1].fecha
       const filas = crono.map((c, i) => ({
         ...comun, detalle: { ...detalle, interes_mes: Number(c.interes) || 0 }, total: Number(c.monto),
-        fecha_vencimiento: c.fecha, periodo: c.fecha.slice(0, 7), pagado: 0, pendiente: Number(c.monto), estado: 'pendiente', tipo_igv: 'incluido',
+        fecha_vencimiento: c.fecha, periodo: c.fecha.slice(0, 7), tipo_igv: 'incluido',
         grupo_id: grupo, numero_cuota: i + 1, total_cuotas: n,
+        // Cuotas que ya se pagaron antes de registrar el préstamo
+        ...(c.pagada
+          ? { pagado: Number(c.monto), pendiente: 0, estado: 'pagado', fecha_pago: c.fecha }
+          : { pagado: 0, pendiente: Number(c.monto), estado: 'pendiente' }),
       }))
       const r = await supabase.from('cuentas_pagar').insert(filas).select()
       error = r.error
-      if (!error) setGastos(prev => [...prev, ...(r.data || [])])
+      if (!error) { setGastos(prev => [...prev, ...(r.data || [])]); nuevoPrestamo = grupo }
     } else if (registro === 'pagado') {
       // Gasto que YA se pagó (luz, agua... el monto varía cada mes)
       const m = Number(form.total)
@@ -285,6 +292,7 @@ export default function ControlGastos() {
     setGuardando(false)
     if (error) { alert('No se guardó: ' + error.message); return }
     setPaso('cerrado')
+    if (nuevoPrestamo) { cambiarModo('prestamos'); setPrestamoSel(nuevoPrestamo) }
     if (pagadoAhora) {
       setRecienPagado(pagadoAhora.id)
       setTimeout(() => setRecienPagado(null), 3500)
@@ -354,6 +362,32 @@ export default function ControlGastos() {
     const { error: e2 } = await supabase.from('caja').delete().eq('empresa_id', empresaId).eq('gasto_id', g.id)
     if (e2) alert('Se desmarcó, pero no se pudo borrar el egreso en Caja: ' + e2.message)
     setGastos(prev => prev.map(x => x.id === g.id ? data : x))
+  }
+
+  // ---------- Préstamo completo ----------
+  const verPrestamo = (g: any) => setPrestamoSel(g.grupo_id || g.id)
+  const cuotasPrestamo = prestamoSel ? gastos.filter(g => g.categoria === 'banco' && (g.grupo_id || g.id) === prestamoSel) : []
+
+  const guardarDatosPrestamo = async (cambios: any) => {
+    const res = await Promise.all(cuotasPrestamo.map(c => supabase.from('cuentas_pagar').update({
+      proveedor: cambios.proveedor, producto: cambios.producto || c.producto, sede_id: cambios.sede_id, responsable: cambios.responsable,
+      comentario: cambios.comentario, detalle: { ...(c.detalle || {}), ...cambios.detalle },
+    }).eq('id', c.id).select().single()))
+    const err = res.find(r => r.error)
+    if (err) { alert('No se guardó: ' + err.error!.message); return false }
+    const nuevos = new Map(res.map(r => [r.data.id, r.data]))
+    setGastos(prev => prev.map(g => nuevos.get(g.id) || g))
+    return true
+  }
+
+  const eliminarPrestamo = async () => {
+    const pagadas = cuotasPrestamo.filter(estaPagado).length
+    if (!confirm(`¿Eliminar el préstamo de ${cuotasPrestamo[0]?.proveedor} con sus ${cuotasPrestamo.length} cuotas?${pagadas ? `\n(${pagadas} ya están pagadas; sus egresos en Caja se mantienen)` : ''}\nNo se puede deshacer.`)) return
+    const ids = cuotasPrestamo.map(c => c.id)
+    const { error } = await supabase.from('cuentas_pagar').delete().in('id', ids)
+    if (error) { alert('No se pudo eliminar: ' + error.message); return }
+    setGastos(prev => prev.filter(g => !ids.includes(g.id)))
+    setPrestamoSel(null)
   }
 
   const ic = 'w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500'
@@ -506,11 +540,11 @@ export default function ControlGastos() {
           })()}
 
           {cargando ? <p className="text-center text-gray-400 py-12">Cargando...</p> : modo === 'calendario' ? (
-            <VistaCalendario gastos={filtrados} mes={mesVista} setMes={setMesVista} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} nombreSede={sedeNombre} />
+            <VistaCalendario gastos={filtrados} mes={mesVista} setMes={setMesVista} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} onVerPrestamo={verPrestamo} nombreSede={sedeNombre} />
           ) : modo === 'tabla' ? (
-            <VistaTabla gastos={filtrados} mes={mesVista} setMes={setMesVista} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} onEliminar={eliminar} nombreSede={sedeNombre} />
+            <VistaTabla gastos={filtrados} mes={mesVista} setMes={setMesVista} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} onEliminar={eliminar} onVerPrestamo={verPrestamo} nombreSede={sedeNombre} />
           ) : modo === 'prestamos' ? (
-            <VistaPrestamos gastos={base} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} nombreSede={sedeNombre}
+            <VistaPrestamos gastos={base} onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditar={abrirEditar} onVerPrestamo={verPrestamo} nombreSede={sedeNombre}
               onNuevo={() => { abrirNuevo(); elegirTipo('banco', 'nuevo') }} />
           ) : (
             <>
@@ -571,6 +605,7 @@ export default function ControlGastos() {
                                 )}
                                 <div className="flex items-center gap-2">
                                   {!pagado && <button onClick={() => abrirPago(g)} className="bg-green-600 hover:bg-green-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">✓ Marcar pagado</button>}
+                                  {g.categoria === 'banco' && <button onClick={() => verPrestamo(g)} title="Ver el préstamo completo" className="text-[11px] bg-blue-600/20 text-blue-300 border border-blue-800 hover:bg-blue-600/40 px-2 py-1 rounded-lg">🏦 Ver préstamo</button>}
                                   {pagado && <button onClick={() => desmarcarPago(g)} title="Marcar como NO pagado" className="text-[11px] text-gray-400 hover:text-red-300">↩ No pagado</button>}
                                   <button onClick={() => abrirEditar(g)} title="Editar" className="text-blue-400 hover:text-blue-300 text-sm">✏️</button>
                                   <button onClick={() => eliminar(g)} title="Eliminar" className="text-red-400 hover:text-red-300 text-sm">🗑</button>
@@ -588,6 +623,11 @@ export default function ControlGastos() {
           )}
         </div>
       </div>
+
+      {prestamoSel && cuotasPrestamo.length > 0 && (
+        <DetallePrestamo key={prestamoSel} cuotas={cuotasPrestamo} sedes={sedes} equipo={equipo} onCerrar={() => setPrestamoSel(null)}
+          onPagar={abrirPago} onDesmarcar={desmarcarPago} onEditarCuota={abrirEditar} onGuardarDatos={guardarDatosPrestamo} onEliminar={eliminarPrestamo} />
+      )}
 
       {/* Paso 0: ¿pagado o nuevo? */}
       {paso === 'inicio' && (
@@ -675,6 +715,12 @@ export default function ControlGastos() {
                 </div>
               </div>
 
+              {registro === 'pagado' && !form.id && form.categoria === 'banco' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-blue-950/40 border border-blue-800 rounded-xl px-3 py-2">
+                  <p className="text-xs text-blue-200">¿Vas a registrar un <b>préstamo nuevo</b> con todas sus cuotas?</p>
+                  <button onClick={() => setRegistro('nuevo')} className="text-xs bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded-lg">Registrar préstamo completo →</button>
+                </div>
+              )}
               {esPrestamoNuevo && <FormPrestamo form={form} setForm={setForm} crono={crono} setCrono={setCrono} />}
 
               {camposVisibles.length > 0 && (

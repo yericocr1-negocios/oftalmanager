@@ -35,7 +35,10 @@ export default function FormPrestamo({ form, setForm, crono, setCrono }: {
       } else if (campo === 'interes_pct') { conPct(); cuota() }
       else if (campo === 'interes_total') { x.monto_total = r2g(prestado + num(x.interes_total)); if (prestado > 0) x.interes_pct = r2g(num(x.interes_total) / prestado * 100); cuota() }
       else if (campo === 'monto_total') { desdeTotal(); cuota() }
-      else if (campo === 'numero_cuotas') cuota()
+      else if (campo === 'numero_cuotas') {
+        if (num(x.monto_total) > 0) cuota()
+        else if (num(x.cuota_mensual) > 0 && n > 0) { x.monto_total = r2g(num(x.cuota_mensual) * n); desdeTotal() }
+      }
       else if (campo === 'cuota_mensual' && n > 0) { x.monto_total = r2g(num(x.cuota_mensual) * n); desdeTotal() }
       return { ...f, detalle: x }
     })
@@ -100,20 +103,22 @@ export default function FormPrestamo({ form, setForm, crono, setCrono }: {
           <div className="border border-gray-800 rounded-lg max-h-60 overflow-auto">
             <table className="w-full text-xs">
               <thead className="bg-gray-950 text-gray-400 sticky top-0">
-                <tr><th className="px-2 py-1.5 text-left font-medium">Cuota</th><th className="px-2 py-1.5 text-left font-medium">Fecha</th><th className="px-2 py-1.5 text-right font-medium">Monto (S/)</th><th className="px-2 py-1.5 text-right font-medium">Interés aprox. (S/)</th></tr>
+                <tr><th className="px-2 py-1.5 text-left font-medium">Cuota</th><th className="px-2 py-1.5 text-left font-medium">Fecha</th><th className="px-2 py-1.5 text-right font-medium">Monto (S/)</th><th className="px-2 py-1.5 text-right font-medium">Interés aprox. (S/)</th><th className="px-2 py-1.5 text-center font-medium">¿Ya pagada?</th></tr>
               </thead>
               <tbody className="divide-y divide-gray-800">
                 {crono.map((c, i) => (
-                  <tr key={i}>
+                  <tr key={i} className={c.pagada ? 'bg-green-950/30' : ''}>
                     <td className="px-2 py-1 text-gray-400">{i + 1}/{crono.length}</td>
                     <td className="px-2 py-1"><input type="date" value={c.fecha} onChange={e => setCrono(crono.map((x, j) => j === i ? { ...x, fecha: e.target.value } : x))} className="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs" /></td>
                     <td className="px-2 py-1 text-right"><input type="number" step="0.01" value={c.monto} onChange={e => setCrono(crono.map((x, j) => j === i ? { ...x, monto: Number(e.target.value) } : x))} className="w-28 bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-right font-semibold" /></td>
                     <td className="px-2 py-1 text-right"><input type="number" step="0.01" value={c.interes} onChange={e => setCrono(crono.map((x, j) => j === i ? { ...x, interes: Number(e.target.value) } : x))} className="w-24 bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-xs text-right text-orange-300" /></td>
+                    <td className="px-2 py-1 text-center"><input type="checkbox" checked={!!c.pagada} onChange={e => setCrono(crono.map((x, j) => j === i ? { ...x, pagada: e.target.checked } : x))} className="w-4 h-4 accent-green-500" /></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {crono.some(c => c.pagada) && <p className="text-[11px] text-green-300 mt-1">✓ {crono.filter(c => c.pagada).length} cuota(s) se guardarán como ya pagadas (fechas pasadas). Desmárcalas si aún no las pagaste.</p>}
           <p className="text-[10px] text-gray-500 mt-1">El interés de cada mes es un estimado (interés total ÷ cuotas). Cuando pagues cada cuota puedes poner el interés real que te cobró el banco.</p>
         </div>
       ) : (
