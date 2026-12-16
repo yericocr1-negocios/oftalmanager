@@ -189,7 +189,7 @@ export const mesSiguiente = (ym: string, n = 1) => sumarMesesISO(ym + '-01', n).
 // ---------------- Préstamos ----------------
 // Interés simple sobre el préstamo (como lo informa el banco: "pides 60,000 y pagas 66,000").
 // Todo es editable; estas funciones solo dan los valores por defecto.
-export type CuotaPrestamo = { fecha: string, monto: number, interes: number }
+export type CuotaPrestamo = { fecha: string, monto: number, interes: number, pagada?: boolean }
 
 export function cronogramaPrestamo(total: number, n: number, primeraFecha: string, interesTotal: number, cuotaFija?: number): CuotaPrestamo[] {
   const cant = Math.max(1, Math.min(120, Math.floor(n) || 1))
@@ -201,5 +201,6 @@ export function cronogramaPrestamo(total: number, n: number, primeraFecha: strin
     // La última cuota absorbe los céntimos para que cuadre con el total
     monto: i === cant - 1 && !(cuotaFija && cuotaFija > 0) ? r2g(total - base * (cant - 1)) : base,
     interes: i === cant - 1 ? r2g((interesTotal || 0) - intBase * (cant - 1)) : intBase,
-  }))
+  })).map(c => ({ ...c, pagada: c.fecha < hoyLocal() })) // si el préstamo empezó antes, las cuotas pasadas ya se pagaron
 }
+const hoyLocal = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10) }

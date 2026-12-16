@@ -7,9 +7,9 @@ import { categoriaPorKey, estaPagadoGasto, saldoGasto, totalGasto, pagadoGasto, 
 
 type Col = 'fecha_vencimiento' | 'tipo' | 'proveedor' | 'sede' | 'total' | 'estado'
 
-export default function VistaTabla({ gastos, mes, setMes, onPagar, onDesmarcar, onEditar, onEliminar, nombreSede }: {
+export default function VistaTabla({ gastos, mes, setMes, onPagar, onDesmarcar, onEditar, onEliminar, onVerPrestamo, nombreSede }: {
   gastos: any[], mes: string, setMes: (m: string) => void,
-  onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onEliminar: (g: any) => void, nombreSede: (id?: string) => string,
+  onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onEliminar: (g: any) => void, onVerPrestamo?: (g: any) => void, nombreSede: (id?: string) => string,
 }) {
   const hoy = hoyISO()
   const [orden, setOrden] = useState<{ c: Col, asc: boolean }>({ c: 'fecha_vencimiento', asc: true })
@@ -95,6 +95,7 @@ export default function VistaTabla({ gastos, mes, setMes, onPagar, onDesmarcar, 
                   </td>
                   <td className="px-2 py-1.5 text-gray-400 whitespace-nowrap">{pag || pagadoGasto(g) > 0 ? `${fechaCorta(g.fecha_pago)} · ${METODOS_PAGO.find(x => x.value === g.metodo_pago)?.label || g.metodo_pago || '-'} · ${g.pagado_por || '-'}` : atr ? <span className="text-red-400">Atrasado</span> : 'Por pagar'}</td>
                   <td className="px-2 py-1.5 whitespace-nowrap text-right">
+                    {g.categoria === 'banco' && onVerPrestamo && <button onClick={() => onVerPrestamo(g)} title="Ver el préstamo completo" className="mr-2">🏦</button>}
                     <button onClick={() => onEditar(g)} title="Editar" className="text-blue-400 mr-2">✏️</button>
                     <button onClick={() => onEliminar(g)} title="Eliminar" className="text-red-400">🗑</button>
                   </td>

@@ -7,8 +7,8 @@ import { estaPagadoGasto, saldoGasto, totalGasto, pagadoGasto, mesSiguiente } fr
 
 type Prestamo = { key: string, banco: string, descripcion: string, cuotas: any[], det: any }
 
-export default function VistaPrestamos({ gastos, onPagar, onDesmarcar, onEditar, onNuevo, nombreSede }: {
-  gastos: any[], onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onNuevo: () => void, nombreSede: (id?: string) => string,
+export default function VistaPrestamos({ gastos, onPagar, onDesmarcar, onEditar, onVerPrestamo, onNuevo, nombreSede }: {
+  gastos: any[], onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onVerPrestamo: (g: any) => void, onNuevo: () => void, nombreSede: (id?: string) => string,
 }) {
   const hoy = hoyISO()
   const mesHoy = hoy.slice(0, 7)
@@ -69,7 +69,7 @@ export default function VistaPrestamos({ gastos, onPagar, onDesmarcar, onEditar,
           const atrasadas = p.cuotas.filter(c => !estaPagadoGasto(c) && c.fecha_vencimiento < hoy).length
           const pct = n ? Math.round(pagadas / n * 100) : 0
           return (
-            <div key={p.key} className={'bg-gray-900 border rounded-xl p-4 ' + (atrasadas ? 'border-red-800' : !prox ? 'border-green-800' : 'border-gray-800')}>
+            <div key={p.key} onClick={() => onVerPrestamo(p.cuotas[0])} title="Ver el préstamo completo" className={'group bg-gray-900 border rounded-xl p-4 cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-lg hover:shadow-blue-900/30 ' + (atrasadas ? 'border-red-800 hover:border-red-600' : !prox ? 'border-green-800 hover:border-green-600' : 'border-gray-800 hover:border-blue-600')}>
               <div className="flex justify-between gap-2">
                 <div className="min-w-0">
                   <p className="font-semibold truncate">🏦 {p.banco}</p>
@@ -94,9 +94,10 @@ export default function VistaPrestamos({ gastos, onPagar, onDesmarcar, onEditar,
                   <p className={'text-xs ' + (prox.fecha_vencimiento < hoy ? 'text-red-400 font-semibold' : 'text-gray-300')}>
                     Próxima: cuota {prox.numero_cuota || 1} · {soles(saldoGasto(prox))} · {fechaCorta(prox.fecha_vencimiento)}{atrasadas ? ` · ${atrasadas} atrasada(s)` : ''}
                   </p>
-                  <button onClick={() => onPagar(prox)} className="bg-green-600 hover:bg-green-500 text-xs font-semibold px-2.5 py-1 rounded-lg whitespace-nowrap">Pagar</button>
+                  <button onClick={e => { e.stopPropagation(); onPagar(prox) }} className="bg-green-600 hover:bg-green-500 text-xs font-semibold px-2.5 py-1 rounded-lg whitespace-nowrap">Pagar</button>
                 </div>
               ) : <p className="text-xs text-green-400 mt-3">🎉 Préstamo pagado por completo</p>}
+              <p className="text-[11px] text-blue-400 mt-2 group-hover:text-blue-300">Ver detalle completo →</p>
               {(p.det.asesor || p.cuotas[0]?.sede_id) && <p className="text-[11px] text-gray-500 mt-2">{p.det.asesor ? `Asesor: ${p.det.asesor}${p.det.asesor_telefono ? ' · ' + p.det.asesor_telefono : ''}` : ''}{p.cuotas[0]?.sede_id ? ` · 📍 ${nombreSede(p.cuotas[0].sede_id)}` : ''}</p>}
             </div>
           )
@@ -121,7 +122,7 @@ export default function VistaPrestamos({ gastos, onPagar, onDesmarcar, onEditar,
               <thead className="bg-gray-950 text-gray-400">
                 <tr>
                   <th className="px-3 py-2 text-left font-medium sticky left-0 bg-gray-950 z-10">Mes</th>
-                  {prestamos.map(p => <th key={p.key} className="px-3 py-2 text-right font-medium whitespace-nowrap">{p.banco}<p className="text-[10px] text-gray-500 font-normal truncate max-w-32 ml-auto">{p.descripcion}</p></th>)}
+                  {prestamos.map(p => <th key={p.key} onClick={() => onVerPrestamo(p.cuotas[0])} title="Ver el préstamo completo" className="px-3 py-2 text-right font-medium whitespace-nowrap cursor-pointer hover:text-blue-300">{p.banco}<p className="text-[10px] text-gray-500 font-normal truncate max-w-32 ml-auto">{p.descripcion}</p></th>)}
                   <th className="px-3 py-2 text-right font-medium">Total del mes</th>
                 </tr>
               </thead>

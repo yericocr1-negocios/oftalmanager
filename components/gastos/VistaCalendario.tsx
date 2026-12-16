@@ -7,9 +7,9 @@ import { categoriaPorKey, ACENTO, estaPagadoGasto, saldoGasto, totalGasto, pagad
 
 const DIAS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']
 
-export default function VistaCalendario({ gastos, mes, setMes, onPagar, onDesmarcar, onEditar, nombreSede }: {
+export default function VistaCalendario({ gastos, mes, setMes, onPagar, onDesmarcar, onEditar, onVerPrestamo, nombreSede }: {
   gastos: any[], mes: string, setMes: (m: string) => void,
-  onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, nombreSede: (id?: string) => string,
+  onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onVerPrestamo?: (g: any) => void, nombreSede: (id?: string) => string,
 }) {
   const hoy = hoyISO()
   const [diaSel, setDiaSel] = useState<string | null>(null)
@@ -101,7 +101,7 @@ export default function VistaCalendario({ gastos, mes, setMes, onPagar, onDesmar
           </div>
           {listaDia.length === 0 ? <p className="text-xs text-gray-500">No hay gastos este día.</p> : (
             <div className="space-y-2">
-              {listaDia.map(g => <FilaGasto key={g.id} g={g} hoy={hoy} onPagar={onPagar} onDesmarcar={onDesmarcar} onEditar={onEditar} nombreSede={nombreSede} />)}
+              {listaDia.map(g => <FilaGasto key={g.id} g={g} hoy={hoy} onPagar={onPagar} onDesmarcar={onDesmarcar} onEditar={onEditar} onVerPrestamo={onVerPrestamo} nombreSede={nombreSede} />)}
             </div>
           )}
         </div>
@@ -110,8 +110,8 @@ export default function VistaCalendario({ gastos, mes, setMes, onPagar, onDesmar
   )
 }
 
-export function FilaGasto({ g, hoy, onPagar, onDesmarcar, onEditar, nombreSede }: {
-  g: any, hoy: string, onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, nombreSede: (id?: string) => string,
+export function FilaGasto({ g, hoy, onPagar, onDesmarcar, onEditar, onVerPrestamo, nombreSede }: {
+  g: any, hoy: string, onPagar: (g: any) => void, onDesmarcar: (g: any) => void, onEditar: (g: any) => void, onVerPrestamo?: (g: any) => void, nombreSede: (id?: string) => string,
 }) {
   const c = categoriaPorKey(g.categoria)
   const ac = ACENTO[c.color] || ACENTO.gray
@@ -127,6 +127,7 @@ export function FilaGasto({ g, hoy, onPagar, onDesmarcar, onEditar, nombreSede }
       {pagado
         ? <button onClick={() => onDesmarcar(g)} title="Marcar como NO pagado" className="text-[11px] bg-green-600/20 text-green-300 border border-green-700 rounded-lg px-2 py-1 whitespace-nowrap hover:bg-red-900/40 hover:text-red-200 hover:border-red-700">✓ Pagado</button>
         : <button onClick={() => onPagar(g)} className="text-[11px] bg-green-600 hover:bg-green-500 text-white font-semibold rounded-lg px-2 py-1 whitespace-nowrap">Marcar pagado</button>}
+      {g.categoria === 'banco' && onVerPrestamo && <button onClick={() => onVerPrestamo(g)} title="Ver el préstamo completo" className="text-sm">🏦</button>}
       <button onClick={() => onEditar(g)} title="Editar" className="text-blue-400 text-sm">✏️</button>
     </div>
   )
