@@ -164,3 +164,42 @@ export const ACENTO: Record<string, { borde: string, fondo: string, texto: strin
   rose: { borde: 'border-rose-600', fondo: 'bg-rose-500/15', texto: 'text-rose-300' },
   gray: { borde: 'border-gray-600', fondo: 'bg-gray-500/15', texto: 'text-gray-300' },
 }
+
+// ---------------- Utilidades compartidas por las vistas de Control de gastos ----------------
+export const r2g = (n: number) => Math.round((Number(n) || 0) * 100) / 100
+export const totalGasto = (g: any) => Number(g.total) || 0
+export const pagadoGasto = (g: any) => Number(g.pagado) || 0
+export const saldoGasto = (g: any) => r2g(totalGasto(g) - pagadoGasto(g))
+export const estaPagadoGasto = (g: any) => g.estado === 'pagado' || (totalGasto(g) > 0 && saldoGasto(g) <= 0.009)
+// Nombre que se muestra del tipo (personalizados usan su propio nombre)
+export const etiquetaGasto = (g: any) => g.categoria === 'otro'
+  ? (g.detalle?.nombre_categoria || g.tipo || 'Personalizado')
+  : (g.categoria ? categoriaPorKey(g.categoria).label : (g.tipo || 'Cuenta por pagar'))
+
+export const sumarMesesISO = (iso: string, m: number) => {
+  // Mantiene el día (31 -> último día del mes si no existe)
+  const [y, mo, d] = iso.split('-').map(Number)
+  const base = new Date(y, mo - 1 + m, 1, 12)
+  const ultimo = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate()
+  base.setDate(Math.min(d, ultimo))
+  return `${base.getFullYear()}-${String(base.getMonth() + 1).padStart(2, '0')}-${String(base.getDate()).padStart(2, '0')}`
+}
+export const mesSiguiente = (ym: string, n = 1) => sumarMesesISO(ym + '-01', n).slice(0, 7)
+
+// ---------------- Préstamos ----------------
+// Interés simple sobre el préstamo (como lo informa el banco: "pides 60,000 y pagas 66,000").
+// Todo es editable; estas funciones solo dan los valores por defecto.
+export type CuotaPrestamo = { fecha: string, monto: number, interes: number }
+
+export function cronogramaPrestamo(total: number, n: number, primeraFecha: string, interesTotal: number, cuotaFija?: number): CuotaPrestamo[] {
+  const cant = Math.max(1, Math.min(120, Math.floor(n) || 1))
+  if (!primeraFecha || !(total > 0)) return []
+  const base = cuotaFija && cuotaFija > 0 ? r2g(cuotaFija) : Math.floor((total / cant) * 100) / 100
+  const intBase = Math.floor(((interesTotal || 0) / cant) * 100) / 100
+  return Array.from({ length: cant }, (_, i) => ({
+    fecha: sumarMesesISO(primeraFecha, i),
+    // La última cuota absorbe los céntimos para que cuadre con el total
+    monto: i === cant - 1 && !(cuotaFija && cuotaFija > 0) ? r2g(total - base * (cant - 1)) : base,
+    interes: i === cant - 1 ? r2g((interesTotal || 0) - intBase * (cant - 1)) : intBase,
+  }))
+}
