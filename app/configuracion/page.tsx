@@ -18,6 +18,7 @@ const permisosModulos = [
   { key: 'inventario', label: 'Inventario' },
   { key: 'finanzas', label: 'Finanzas' },
   { key: 'control_gastos', label: 'Control de gastos' },
+  { key: 'documentos', label: 'Documentos' },
   { key: 'reportes', label: 'Reportes' },
   { key: 'contabilidad', label: 'Contabilidad' },
   { key: 'envios', label: 'Envíos' },
@@ -27,7 +28,7 @@ const permisosModulos = [
 ]
 
 const permisosDefault: Record<string, string[]> = {
-  admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','cobranzas','inventario','finanzas','control_gastos','reportes','contabilidad','envios','asistente','tributario','configuracion'],
+  admin: ['dashboard','pacientes','agenda','ventas','venta_especializada','control_ventas','cobranzas','inventario','finanzas','control_gastos','documentos','reportes','contabilidad','envios','asistente','tributario','configuracion'],
   doctor: ['dashboard','pacientes','agenda','cobranzas','control_gastos','asistente'],
   vendedor: ['dashboard','pacientes','ventas','venta_especializada','control_ventas','inventario','cobranzas','control_gastos','asistente'],
   recepcion: ['dashboard','pacientes','agenda','cobranzas','control_gastos','asistente'],
